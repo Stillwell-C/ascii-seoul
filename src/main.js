@@ -9,6 +9,7 @@ import { loadOverview } from './overview.js';
 import './style.css';
 import { TREE_KEY } from './trees.js';
 import { Minimap } from './minimap.js';
+import { Moon } from './moon.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
@@ -72,6 +73,9 @@ const tiles = new Tiles({
 });
 
 const minimap = new Minimap($('minimap'), tiles, compact);
+// the moon, where it really is over Seoul right now, when it is up
+const moon = new Moon();
+scene.add(moon.mesh);
 // Plain walls and plain windows, for comparison or for a screen too small for the
 // full textures: add ?simple to the address.
 material.uniforms.uSimple.value = location.search.includes('simple') ? 1 : 0;
@@ -594,6 +598,7 @@ renderer.setAnimationLoop(() => {
   }
   updateHover(time);
   updateWhere(time);
+  moon.update(camera, time, !overviewOn);
   if (mode === 'walk' && minimapOn) {
     const facing = camera.getWorldDirection(minimapFacing);
     minimap.update(camera.position.x, camera.position.z, facing.x, facing.z, time);

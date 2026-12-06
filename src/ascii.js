@@ -32,8 +32,9 @@ export const RAMPS = {
   [KIND.BRICK]: ' .:-=+*#▒▓', // courses: dashes and hatching
   [KIND.TIMBER]: " .':;!|║▌█", // boards: heavy upright strokes
   [KIND.METAL]: ' .·-–=≡═■█', // sheet metal: level lines
+  [KIND.MOON]: ' .·:;+*oO@', // faint glow at the sparse end, the lit disc at the solid end
 };
-const KINDS = 15;
+const KINDS = 16;
 
 
 const FONT = '"DejaVu Sans Mono", "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace';
@@ -601,7 +602,7 @@ export class AsciiPass {
           if (kind == ${KIND.WINDOW}.0) return tint; // each window's color is decided in the scene shader
           if (kind == ${KIND.TUNNEL}.0) return vec3(1.0, 0.74, 0.42); // sodium-lamp orange
           // buildings carry their own color; walls are a little darker than roofs
-          return kind == ${KIND.WALL}.0 || kind >= ${KIND.BRICK}.0 ? tint * 0.72 : tint;
+          return kind == ${KIND.WALL}.0 || (kind >= ${KIND.BRICK}.0 && kind <= ${KIND.METAL}.0) ? tint * 0.72 : tint;
         }
 
         void main() {
@@ -642,6 +643,7 @@ export class AsciiPass {
           if (kind == ${KIND.WATER}.0) strength = 0.8;
           if (kind == ${KIND.WINDOW}.0 || kind == ${KIND.TUNNEL}.0) strength = 0.3 + 0.7 * bright;
           else if (kind >= ${KIND.WALL}.0 && kind != ${KIND.DECK}.0) strength = 0.62 + 0.38 * bright; // keep building colors vivid
+          if (kind == ${KIND.MOON}.0) strength = bright; // so its glow fades smoothly into the dark
           float ink = mix(glyph, 1.0, uFill * step(0.5, kind));
           float visible = smoothstep(0.0, 0.6, data.b);
           gl_FragColor = vec4(background + color * ink * strength * visible, 1.0);

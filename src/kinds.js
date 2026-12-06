@@ -1,8 +1,8 @@
 // What each surface is. The scene shader writes this into the frame,
 // and the ASCII pass uses it to pick a character set and a color.
-export const KIND = { VOID: 0, GROUND: 1, ROAD: 2, WATER: 3, GREEN: 4, WALL: 5, ROOF: 6, HOVER: 7, DECK: 8, WINDOW: 9, TUNNEL: 10, TREE: 11, BRICK: 12, TIMBER: 13, METAL: 14 };
+export const KIND = { VOID: 0, GROUND: 1, ROAD: 2, WATER: 3, GREEN: 4, WALL: 5, ROOF: 6, HOVER: 7, DECK: 8, WINDOW: 9, TUNNEL: 10, TREE: 11, BRICK: 12, TIMBER: 13, METAL: 14, MOON: 15 };
 // (BRICK, TIMBER and METAL are walls drawn up close in that material's own characters.
-// The frame has room for 16 kinds, so one number is left.)
+// The frame has room for 16 kinds, and that is all of them.)
 
 export const TUNNEL_HEIGHT = 5.5; // meters from a tunnel's road surface to its ceiling
 // Where a tunnel's floor is less than this far under the hillside, the ground is cut
