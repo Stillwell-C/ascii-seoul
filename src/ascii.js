@@ -237,6 +237,9 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
         float groupUp = exp2(ceil(log2(max(1.0, dv / (floorH * 0.4)))));
         bay *= groupAcross;
         floorH *= groupUp;
+        // On a small screen grouping soon turns windows into slabs covering half the wall.
+        // Past two-by-two the wall is better left plain.
+        bool tooCoarse = simple && (groupAcross > 2.5 || groupUp > 2.5);
         const bool seeAcross = true;
         const bool seeUp = true;
 
@@ -308,6 +311,9 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
           if (dv < 0.4 && fract(v / 2.9) < 0.07) tex *= 0.7;
         }
         bright *= tex;
+        // Small characters in a dim color all but vanish, so on a small screen even a wall
+        // in shadow is kept at least half bright.
+        if (simple && !traditional) bright = 0.5 + 0.5 * bright;
 
         // The material also picks the characters the wall is written in, so brick, timber
         // and sheet metal read differently without touching the building's color.
@@ -345,12 +351,12 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
         }
 
         // base course, and a paler strip along the roof line
-        if (v < 0.6 + 0.9 * r4) { bright *= 0.72; tint *= 0.62; }
+        if (!simple && v < 0.6 + 0.9 * r4) { bright *= 0.72; tint *= 0.62; }
         if (parapet) { bright = min(1.0, bright * 1.12); tint = mix(tint, vec3(1.0), 0.22); }
         // some buildings have raised piers between the bays
         if (full && r4 > 0.55 && (fu < 0.09 || fu > 0.91)) { bright = min(1.0, bright * 1.18); tint = mix(tint, vec3(1.0), 0.18); }
 
-        if (style == ${FACADE.PLAIN}.0) return; // wall texture only, no windows
+        if (style == ${FACADE.PLAIN}.0 || tooCoarse) return; // wall texture only, no windows
 
         // ---- where the glass is ----
         bool glass = false;
@@ -420,7 +426,8 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
           // middle tier: every unlit window is the same plain dark glass
           tint = mix(vec3(0.2, 0.34, 0.5), tint, 0.22);
           bright = 0.2;
-          if (simple) tint = vec3(0.22, 0.36, 0.52); // and none of the wall's color in the glass
+          // on a small screen: pale blue and bright enough to read as glass, not as a hole
+          if (simple) { tint = vec3(0.42, 0.58, 0.8); bright = 0.5; }
         } else if (w2 < 0.18) {
           // curtains drawn: pale, picking up the building's color
           tint = mix(vec3(0.78, 0.75, 0.68), tint, 0.3);
