@@ -7,6 +7,7 @@ import { Walker } from './walk.js';
 import { setupTouch } from './touch.js';
 import { loadOverview } from './overview.js';
 import './style.css';
+import { TREE_KEY } from './trees.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
@@ -81,6 +82,7 @@ function updateStats() {
   $('stats').textContent =
     `${index.buildings.toLocaleString()} buildings · ` +
     `${Math.round(((h.height + h.levels) / index.buildings) * 100)}% real heights · ` +
+    (index.trees ? `${index.trees.toLocaleString()} street trees · ` : '') +
     `${tiles.ready.length}/${index.tiles.length} tiles` +
     (gridText ? ` · ${gridText}` : '');
 }
@@ -91,18 +93,19 @@ const HELP = {
   map:
     '<kbd>drag</kbd> pan · <kbd>right-drag</kbd> rotate · <kbd>scroll</kbd> zoom (all the way out for the whole city)\n' +
     '<kbd>double-click</kbd> or <kbd>f</kbd> walk the streets\n' +
-    '<kbd>[</kbd> <kbd>]</kbd> text size · <kbd>c</kbd> colors · <kbd>i</kbd> hide info · <kbd>r</kbd> raw view',
+    '<kbd>[</kbd> <kbd>]</kbd> text size · <kbd>c</kbd> colors · <kbd>i</kbd> info · <kbd>r</kbd> raw view',
   walk:
     '<kbd>mouse</kbd> look · <kbd>W A S D</kbd> move · <kbd>shift</kbd> run\n' +
-    '<kbd>esc</kbd> or <kbd>f</kbd> back to the map · <kbd>t</kbd> windows on/off\n' +
-    '<kbd>[</kbd> <kbd>]</kbd> text size · <kbd>c</kbd> colors · <kbd>i</kbd> hide info · <kbd>r</kbd> raw view',
+    '<kbd>esc</kbd> or <kbd>f</kbd> back to the map · <kbd>t</kbd> textures on/off · <kbd>g</kbd> trees on/off\n' +
+    '<kbd>[</kbd> <kbd>]</kbd> text size · <kbd>c</kbd> colors · <kbd>i</kbd> info · <kbd>r</kbd> raw view',
 };
 
 let mode = 'map';
 // Each mode keeps its own text size: chunky from above, fine at street level.
 const fontSize = touch ? { map: 9, walk: 5 } : { map: 12, walk: 6 };
 ascii.setFontSize(fontSize.map);
-let facades = true; // windows and wall textures, shown on foot only (t toggles)
+let facades = true; // wall textures and windows, shown on foot only (t toggles)
+let trees = true; // street trees, shown on foot only (g toggles)
 let savedView = null;
 $('help').innerHTML = HELP.map;
 
@@ -123,6 +126,7 @@ function enterWalk(point) {
     return;
   }
   mode = 'walk';
+  showTrees();
   savedView = { position: camera.position.clone(), target: controls.target.clone() };
   // keep facing the way the map camera was facing
   const facing = camera.getWorldDirection(new THREE.Vector3());
@@ -155,6 +159,7 @@ function exitWalk() {
   controls.enabled = true;
   controls.update();
   tiles.trim(); // walking loads far more tiles than the view from above needs
+  showTrees();
   setHovered(-1);
   ascii.setFontSize(fontSize.map);
   ascii.material.uniforms.uFill.value = 0;
@@ -213,8 +218,8 @@ const press = (key) => window.dispatchEvent(new KeyboardEvent('keydown', { key }
 $('btn-walk').addEventListener('click', () => press('f'));
 $('btn-colors').addEventListener('click', () => press('c'));
 $('btn-info').addEventListener('click', () => press('i'));
-$('btn-info').classList.add('on');
-$('btn-windows').addEventListener('click', () => press('t'));
+$('btn-textures').addEventListener('click', () => press('t'));
+$('btn-trees').addEventListener('click', () => press('g'));
 $('btn-smaller').addEventListener('click', () => press('['));
 $('btn-bigger').addEventListener('click', () => press(']'));
 $('btn-run').addEventListener('click', () => {
@@ -222,14 +227,24 @@ $('btn-run').addEventListener('click', () => {
   updateButtons();
 });
 
+// Street trees are drawn only on foot, and only if they haven't been switched off.
+// Their color key shows whenever they do.
+function showTrees() {
+  const on = mode === 'walk' && trees;
+  tiles.setTrees(on);
+  $('tree-legend').hidden = !on;
+}
+
 function updateButtons() {
   const walking = mode === 'walk';
   if (!walking) walker.running = false;
   $('btn-walk').textContent = walking ? 'map' : 'walk';
   $('btn-run').hidden = !walking;
-  $('btn-windows').hidden = !walking;
+  $('btn-textures').hidden = !walking;
+  $('btn-trees').hidden = !walking;
   $('btn-run').classList.toggle('on', walker.running);
-  $('btn-windows').classList.toggle('on', facades);
+  $('btn-textures').classList.toggle('on', facades);
+  $('btn-trees').classList.toggle('on', trees);
 }
 
 // ---------- hover: which building is under the pointer ----------
@@ -271,9 +286,28 @@ function setHovered(id) {
   const en = b.nameEn && b.nameEn !== b.name ? `\n${b.nameEn}` : '';
   const details = [`${b.h} m`, SOURCE_LABEL[b.src]];
   if (b.floors) details.push(`${b.floors} floors`);
-  const extra = [b.use, b.year && `built ${b.year}`].filter(Boolean).join(' · ');
+  const extra = [b.use, materialLabel(b.structure), b.year && `built ${b.year}`].filter(Boolean).join(' · ');
   info.textContent = `${name}${en}\n${details.join(' · ')}${extra ? `\n${extra}` : ''}`;
   info.hidden = false;
+}
+
+// The land register's construction type (구조) in plain words, or '' if none is recorded.
+function materialLabel(structure = '') {
+  const known = [
+    [/철골철근콘크리트/, 'steel-reinforced concrete'],
+    [/철골콘크리트/, 'steel and concrete'],
+    [/프리케스트/, 'precast concrete'],
+    [/철근콘크리트/, 'reinforced concrete'],
+    [/콘크리트/, 'concrete'],
+    [/벽돌/, 'brick'],
+    [/블록/, 'concrete block'],
+    [/조적/, 'masonry'],
+    [/목구조|목조/, 'timber'],
+    [/경량철골/, 'light steel frame'],
+    [/철골|강/, 'steel frame'],
+    [/석구조|석조/, 'stone'],
+  ];
+  return known.find(([pattern]) => pattern.test(structure))?.[1] || '';
 }
 
 let lastWalkCheck = 0;
@@ -374,6 +408,12 @@ function updateWhere(time) {
   lastWhere = time;
   // on foot, where you stand; from above, the point you are looking at
   const at = mode === 'walk' ? camera.position : controls.target;
+  // The street underfoot. Where streets cross, all of them, joined by ×.
+  const streets = mode === 'walk' ? tiles.streetsAt(at.x, at.z).slice(0, 3) : [];
+  const korean = streets.map((s) => s.name).join(' × ');
+  const english = streets.every((s) => s.nameEn) ? streets.map((s) => s.nameEn).join(' × ') : '';
+  const street = korean + (english ? ` · ${english}` : '');
+  if ($('street').textContent !== street) $('street').textContent = street;
   const gu = overview ? overview.guAt(at.x, at.z) : tiles.guAt(at.x, at.z);
   if (gu < 0 || gu === whereGu || !index.gus) return; // unknown spots keep the last answer
   whereGu = gu;
@@ -442,6 +482,10 @@ function applyLook() {
     : '';
 }
 applyLook();
+{
+  const css = ([r, g, b]) => `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`;
+  $('tree-legend').innerHTML = 'trees: ' + TREE_KEY.map(([label, color]) => `<span style="color:${css(color)}">■ ${label}</span>`).join('');
+}
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'f') {
@@ -453,12 +497,16 @@ window.addEventListener('keydown', (e) => {
     fontSize[mode] = ascii.fontSize; // remembered per mode
   }
   else if (e.key === 'i') {
-    // hides the statistics line and color key; the place name and district picker stay
+    // shows or hides the statistics line and color keys; the place name and district picker stay
     $('details').hidden = !$('details').hidden;
     $('btn-info').classList.toggle('on', !$('details').hidden);
   } else if (e.key === 't') {
     facades = !facades;
     if (mode === 'walk') material.uniforms.uDetail.value = facades ? 1 : 0;
+    updateButtons();
+  } else if (e.key === 'g') {
+    trees = !trees;
+    showTrees();
     updateButtons();
   } else if (e.key === 'c') {
     look = (look + 1) % LOOKS.length;

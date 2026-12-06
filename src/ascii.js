@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { KIND, FACADE, MAX_HEIGHT } from './kinds.js';
+import { KIND, BUILT, FACADE, MAX_HEIGHT } from './kinds.js';
 
 // How the picture becomes text
 // ----------------------------
@@ -27,8 +27,13 @@ export const RAMPS = {
   [KIND.DECK]: ' .:--==≡≡≡',
   [KIND.WINDOW]: ' .·:;░▒▓██', // dark glass at the sparse end, lit windows at the solid end
   [KIND.TUNNEL]: ' .·:-=+▒▓█', // dark walls, lamps at the solid end
+  [KIND.TREE]: ' .\',;"^*%@', // leaves
+  // walls seen up close, by material (far walls and plain ones use WALL)
+  [KIND.BRICK]: ' .:-=+*#▒▓', // courses: dashes and hatching
+  [KIND.TIMBER]: " .':;!|║▌█", // boards: heavy upright strokes
+  [KIND.METAL]: ' .·-–=≡═■█', // sheet metal: level lines
 };
-const KINDS = 11;
+const KINDS = 15;
 
 
 const FONT = '"DejaVu Sans Mono", "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace';
@@ -102,7 +107,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
       attribute float aShade;
       attribute vec3 aTint;
       attribute float aBase; // height of the ground under a building
-      attribute float aStyle; // which FACADE the building's walls use, plus its radius / 1000
+      attribute float aStyle; // the walls' FACADE + 16 x what the building is made of (BUILT), plus its radius / 1000
       attribute vec2 aCenter; // world x, z of the middle of the building
       uniform float uDetail;
       uniform float uDetailRange;
@@ -189,7 +194,9 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
         vec3 n = normalize(vNormal);
         float u = vWorld.x * -n.z + vWorld.z * n.x; // meters along the wall
         float v = vAbove; // meters above the ground
-        float style = floor(vStyle + 0.5);
+        float code = floor(vStyle + 0.5);
+        float style = mod(code, 16.0); // which FACADE
+        float built = floor(code / 16.0); // what the land register says it is made of (BUILT)
         float r1 = hash(vec2(seed, 1.0));
         float r2 = hash(vec2(seed, 2.0));
         float r3 = hash(vec2(seed, 3.0));
@@ -228,11 +235,23 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
 
         // ---- the wall itself ----
 
-        // 0 brick, 1 panels, 2 tile, 3 stucco, 4 siding
+        // 0 brick, 1 panels, 2 tile, 3 stucco, 4 siding, 5 boards
+        // With nothing recorded, the wall is a guess from the kind of building.
         float material = floor(r3 * 4.0);
         if (style == ${FACADE.HOUSE}.0) material = r3 < 0.6 ? 0.0 : 3.0;
-        if (style == ${FACADE.GLASS}.0) material = 1.0;
         if (style == ${FACADE.INDUSTRIAL}.0) material = 4.0;
+        // What the building is recorded as being made of settles it, or narrows it down.
+        if (built == ${BUILT.BRICK}.0) material = 0.0;
+        else if (built == ${BUILT.CONCRETE}.0) {
+          // concrete is always dressed in something: panels, tile or painted render
+          material = 1.0 + floor(r3 * 3.0);
+          if (style == ${FACADE.HOUSE}.0) material = r3 < 0.5 ? 2.0 : 3.0;
+          if (style == ${FACADE.APARTMENT}.0) material = r3 < 0.75 ? 3.0 : 1.0;
+        } else if (built == ${BUILT.TIMBER}.0) material = 5.0;
+        else if (built == ${BUILT.LIGHT_STEEL}.0) material = 4.0;
+        else if (built == ${BUILT.STEEL}.0) material = r3 < 0.5 ? 1.0 : 4.0;
+        else if (built == ${BUILT.STONE}.0) material = 2.0;
+        if (style == ${FACADE.GLASS}.0) material = 1.0; // a curtain wall hides whatever holds it up
 
         // patches a few meters across and streaks running down: visible from a long way off
         float tex = 0.86 + 0.28 * cloud(vec2(u, v) / 3.5 + seed);
@@ -269,11 +288,26 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
           // stucco: blotchy, with stains spreading down from the top
           tex *= 0.82 + 0.34 * cloud(vec2(u, v) / 1.3 + 7.0);
           tex *= 0.9 + 0.1 * smoothstep(0.0, 6.0, total - v);
-        } else {
+        } else if (material == 4.0) {
           // corrugated siding
           if (dv < 0.35) tex *= fract(v / 0.6) < 0.22 ? 0.72 : 1.0;
+        } else {
+          // upright boards, each its own shade, with a rail across at every floor
+          if (du < 0.3) {
+            tex *= 0.84 + 0.3 * hash(vec2(floor(u / 0.42), seed));
+            if (fract(u / 0.42) < 0.14) tex *= 0.64;
+          }
+          if (dv < 0.4 && fract(v / 2.9) < 0.07) tex *= 0.7;
         }
         bright *= tex;
+
+        // The material also picks the characters the wall is written in, so brick, timber
+        // and sheet metal read differently without touching the building's color.
+        if (!traditional) {
+          if (material == 0.0) kind = ${KIND.BRICK}.0;
+          else if (material == 4.0) kind = ${KIND.METAL}.0;
+          else if (material == 5.0) kind = ${KIND.TIMBER}.0;
+        }
 
         float fu = fract(u / bay); // 0..1 across the bay
         float fv = fract(v / floorH); // 0..1 up the floor
@@ -404,6 +438,9 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
           vec4 land = texture2D(tLand, vUv);
           if (land.b > 0.5) discard; // the ground is cut away here, over a tunnel mouth
           kind = floor(land.r * 16.0 + 0.5);
+          // water is not painted on the ground: the ground is left open there, and the water
+          // is a surface of its own lying below its banks (see addWater in tilework.js)
+          if (kind == ${KIND.WATER}.0) discard;
           bright = land.g;
           vec3 up = normalize(vNormal);
           steep = smoothstep(0.015, 0.12, 1.0 - up.y);
@@ -456,6 +493,10 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
             bright = 0.07 + 0.34 * near * smoothstep(0.0, 4.5, vAbove);
             if (vAbove > 1.1 && vAbove < 1.5) bright += 0.16;
           }
+        } else if (kind == ${KIND.TREE}.0) {
+          // a tree's crown: each face lit by the sun, broken up into clumps of leaves
+          bright = 0.3 + 0.5 * (0.5 + 0.5 * dot(normalize(vNormal), uSun));
+          bright += 0.3 * (hash(floor(vWorld.xz * 1.6) + floor(vWorld.y * 1.6) * 7.0) - 0.5);
         } else if (kind == ${KIND.DECK}.0) {
           // raised walkways: bright on top, dark underneath, edges lit like walls
           vec3 n = normalize(vNormal);
@@ -537,7 +578,7 @@ export class AsciiPass {
           if (kind == ${KIND.WINDOW}.0) return tint; // each window's color is decided in the scene shader
           if (kind == ${KIND.TUNNEL}.0) return vec3(1.0, 0.74, 0.42); // sodium-lamp orange
           // buildings carry their own color; walls are a little darker than roofs
-          return kind == ${KIND.WALL}.0 ? tint * 0.72 : tint;
+          return kind == ${KIND.WALL}.0 || kind >= ${KIND.BRICK}.0 ? tint * 0.72 : tint;
         }
 
         void main() {

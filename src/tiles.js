@@ -64,6 +64,7 @@ export class Tiles {
     this.baseUrl = baseUrl;
     this.loading = 0;
     this.visible = true; // false while the zoomed-out overview is showing instead
+    this.trees = false; // street trees are only drawn when walking
 
     // Every building gets a number that is unique across tiles, used for hover.
     let firstId = 0;
@@ -147,7 +148,7 @@ export class Tiles {
       tile.data = decodeTile(file);
       tile.city = buildTile(tile.data, prepared, this.renderer, this.material);
       tile.city.buildingMesh.userData.tile = tile;
-      for (const mesh of tile.city.meshes) mesh.visible = this.visible;
+      this.show(tile);
       this.scene.add(...tile.city.meshes);
       tile.state = 'ready';
       this.onLoad(tile);
@@ -162,7 +163,18 @@ export class Tiles {
   // Show or hide every loaded tile (they stay loaded either way).
   setVisible(visible) {
     this.visible = visible;
-    for (const tile of this.ready) for (const mesh of tile.city.meshes) mesh.visible = visible;
+    for (const tile of this.ready) this.show(tile);
+  }
+
+  // Show or hide the street trees.
+  setTrees(trees) {
+    this.trees = trees;
+    for (const tile of this.ready) this.show(tile);
+  }
+
+  show(tile) {
+    for (const mesh of tile.city.meshes) mesh.visible = this.visible;
+    if (tile.city.treeMesh) tile.city.treeMesh.visible = this.visible && this.trees;
   }
 
   unload(tile) {
@@ -195,6 +207,30 @@ export class Tiles {
       return t.data.gu[row * 10 + col];
     }
     return -1;
+  }
+
+  // The named streets at a world position: every one whose surface the point is on
+  // (give or take a step), widest first. Two or more means an intersection.
+  streetsAt(x, z) {
+    const y = -z;
+    const tile = this.tiles.find((t) => t.state === 'ready' && x >= t.bounds.minX && x < t.bounds.maxX && y >= t.bounds.minY && y < t.bounds.maxY);
+    if (!tile) return [];
+    const found = new Map(); // name -> road
+    for (const road of tile.data.roads) {
+      if (!road.name || road.tunnel) continue; // a tunnel passing underneath is not where you are
+      const reach = road.w / 2 + 1.5;
+      const pts = road.pts;
+      for (let i = 0; i < pts.length - 2; i += 2) {
+        // distance from the point to this stretch of the road's center line
+        const [ax, ay, dx, dy] = [pts[i], pts[i + 1], pts[i + 2] - pts[i], pts[i + 3] - pts[i + 1]];
+        const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        if (Math.hypot(x - ax - dx * t, y - ay - dy * t) > reach) continue;
+        const known = found.get(road.name);
+        if (!known || road.w > known.w) found.set(road.name, road);
+        break;
+      }
+    }
+    return [...found.values()].sort((a, b) => b.w - a.w || a.name.localeCompare(b.name));
   }
 
   get terrainMeshes() {

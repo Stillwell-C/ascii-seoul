@@ -3,7 +3,8 @@
 // in a background worker (tileworker.js) and nothing here touches the page or the
 // graphics card. city.js makes meshes out of the result.
 import * as THREE from 'three';
-import { KIND, FACADE, SHOW_WALKWAYS, MAX_HEIGHT, TUNNEL_HEIGHT, TUNNEL_CUT } from './kinds.js';
+import { KIND, FACADE, BUILT, SHOW_WALKWAYS, MAX_HEIGHT, TUNNEL_HEIGHT, TUNNEL_CUT } from './kinds.js';
+import { treeStyle, MIN_HEIGHT, VARIATION, TRUNK_COLOR } from './trees.js';
 
 // Collects triangles for one mesh. World axes: x = east, y = up, z = south.
 class Builder {
@@ -37,6 +38,17 @@ class Builder {
   // The named lists as compact arrays, which can be handed to another thread without copying.
   arrays(names) {
     return Object.fromEntries(names.map((name) => [name, new Float32Array(this[name])]));
+  }
+}
+
+// The same, for things that bring their own color (trees) instead of being painted later.
+class TintedBuilder extends Builder {
+  tint = [];
+  color = [0, 0, 0]; // given to vertices added from now on
+
+  vert(...args) {
+    super.vert(...args);
+    this.tint.push(this.color[0], this.color[1], this.color[2]);
   }
 }
 
@@ -198,6 +210,18 @@ function facadeOf(building) {
   return building.h < 8 ? FACADE.HOUSE : FACADE.SHOP;
 }
 
+// What a building is made of, from the land register's wording (철근콘크리트구조, 벽돌구조...).
+function builtOf(building) {
+  const structure = building.structure || '';
+  if (/벽돌|블록|조적/.test(structure)) return BUILT.BRICK; // brick, concrete block, other masonry
+  if (/콘크리트/.test(structure)) return BUILT.CONCRETE; // reinforced, precast, steel-and-concrete
+  if (/목구조|목조/.test(structure)) return BUILT.TIMBER;
+  if (/경량철골/.test(structure)) return BUILT.LIGHT_STEEL;
+  if (/철골|강/.test(structure)) return BUILT.STEEL;
+  if (/석구조|석조/.test(structure)) return BUILT.STONE;
+  return BUILT.UNKNOWN;
+}
+
 // Posts under an open building: one at each corner of the outline, and along long sides.
 function addPosts(b, ring, ground, top, id) {
   const HALF = 0.22; // posts are 0.44 m square
@@ -254,8 +278,9 @@ function addBuilding(b, building, id) {
   let radius = 0;
   for (let i = 0; i < corners; i++) radius = Math.max(radius, Math.hypot(outline[i * 2] - midX, outline[i * 2 + 1] - midY));
   b.middle = [midX, -midY];
-  // the style is a whole number; the radius rides along in the fraction (meters / 1000)
-  b.facade = facadeOf(building) + Math.min(radius, 999) / 1000;
+  // One number carries three things: the wall style (0..15), what the building is
+  // made of (x 16), and in the fraction its radius (meters / 1000).
+  b.facade = facadeOf(building) + 16 * builtOf(building) + Math.min(radius, 999) / 1000;
   const ground = building.g || 0; // the lowest ground under the footprint
   const top = ground + building.h;
   // Open buildings (gates, pavilions, palace corridors) stand on posts: the walls
@@ -426,6 +451,205 @@ function addTunnel(b, tunnel) {
   }
 }
 
+const TREE_SIDES = 5;
+// A crown's outline from bottom to top: [how far up the crown, how far out from the trunk].
+const CROWNS = {
+  round: [[0, 0], [0.12, 0.8], [0.45, 1], [0.8, 0.65], [1, 0]],
+  cone: [[0, 0], [0.08, 1], [1, 0]],
+};
+// a number from 0 to 1 that is always the same for the same place
+const chance = (x, y, n) => {
+  const v = Math.sin(x * 12.9898 + y * 78.233 + n * 37.719) * 43758.5453;
+  return v - Math.floor(v);
+};
+
+// A street tree: a trunk and a few-sided crown, standing on the ground at x, y.
+function addTree(b, x, y, ground, style) {
+  const grow = (n) => 1 - VARIATION + 2 * VARIATION * chance(x, y, n);
+  const h = Math.max(MIN_HEIGHT, style.h * grow(1));
+  const r = style.r * grow(2);
+  const trunkTop = ground + h * (style.form === 'cone' ? 0.18 : 0.34);
+  const turn = chance(x, y, 3) * Math.PI * 2; // so the trees of a row don't all face the same way
+
+  // The shader only draws wall detail on buildings near the camera, judged from the
+  // building's middle. A trunk is never a building, so its "middle" is put out of reach.
+  b.middle = [1e7, 1e7];
+  b.facade = 0;
+
+  // trunk: four sides
+  b.color = TRUNK_COLOR;
+  const half = 0.16 + h * 0.012;
+  const corners = [
+    [x - half, y - half],
+    [x + half, y - half],
+    [x + half, y + half],
+    [x - half, y + half],
+  ];
+  const normals = [
+    [0, 0, 1],
+    [1, 0, 0],
+    [0, 0, -1],
+    [-1, 0, 0],
+  ];
+  for (let k = 0; k < 4; k++) {
+    const p = corners[k];
+    const q = corners[(k + 1) % 4];
+    const quad = [
+      [p[0], ground, -p[1]],
+      [q[0], ground, -q[1]],
+      [q[0], trunkTop + 0.5, -q[1]],
+      [p[0], trunkTop + 0.5, -p[1]],
+    ];
+    for (const c of [0, 1, 2, 0, 2, 3]) b.vert(...quad[c], ...normals[k], KIND.WALL, -1, 0, ground);
+  }
+
+  // crown: rings of points around the trunk, joined by flat faces
+  b.color = style.color;
+  const profile = CROWNS[style.form];
+  const crown = ground + h - trunkTop;
+  const ring = ([up, out]) =>
+    Array.from({ length: TREE_SIDES }, (_, k) => {
+      const a = turn + (k / TREE_SIDES) * Math.PI * 2;
+      return [x + Math.cos(a) * out * r, trunkTop + up * crown, -(y + Math.sin(a) * out * r)];
+    });
+  const face = (p, q, s) => {
+    // the face's own direction, turned to point away from the trunk
+    const u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+    const v = [s[0] - p[0], s[1] - p[1], s[2] - p[2]];
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const length = Math.hypot(...n);
+    if (length < 1e-9) return;
+    const outward = n[0] * (p[0] + q[0] + s[0] - 3 * x) + n[2] * (p[2] + q[2] + s[2] + 3 * y) + n[1] * (p[1] + q[1] + s[1] - 3 * (trunkTop + crown * 0.45));
+    n = n.map((c) => (c / length) * (outward < 0 ? -1 : 1));
+    for (const corner of [p, q, s]) b.vert(...corner, ...n, KIND.TREE, -1, 1, ground);
+  };
+  for (let i = 0; i < profile.length - 1; i++) {
+    const low = ring(profile[i]);
+    const high = ring(profile[i + 1]);
+    for (let k = 0; k < TREE_SIDES; k++) {
+      const m = (k + 1) % TREE_SIDES;
+      if (profile[i][1] > 0) face(low[k], low[m], high[k]);
+      if (profile[i + 1][1] > 0) face(low[m], high[m], high[k]);
+    }
+  }
+}
+
+// How far water lies below the ground beside it, in meters. Nobody has measured this
+// for the map: these are rules of thumb, so rivers and streams read as channels.
+// Flowing water sinks further the wider it is: a brook a little over a meter, a stream
+// like Cheonggyecheon about two, and anything 40 m across or more (the Han) the full drop.
+const RIVER_DROP = 4; // the most
+const dropFor = (width) => Math.min(RIVER_DROP, Math.max(1, 0.8 + 0.08 * width));
+const STILL_DROP = 0.3; // lakes, ponds and other still water: just a lip, level with the ground
+const BANK_BELOW = 2; // bank walls carry on this far under the water, so no gap can show
+
+const inRing = (x, y, ring) => {
+  let inside = false;
+  for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+    if (ring[i + 1] > y !== ring[j + 1] > y && x < ((ring[j] - ring[i]) * (y - ring[i + 1])) / (ring[j + 1] - ring[i + 1]) + ring[i]) inside = !inside;
+  }
+  return inside;
+};
+
+// Water as a surface of its own, sunk below the ground around it, with a wall up
+// each bank. (The ground itself is left open wherever the land picture says water.)
+function addWater(b, data) {
+  const { minX, maxX, minY, maxY } = data.bounds;
+  const ground = (x, y) => groundAt(data, x, y);
+  const near = (a, c) => Math.abs(a - c) < 0.06;
+  // an edge lying along the tile's own edge is where the outline was cut, not a bank
+  const cutEdge = (ax, ay, bx, by) =>
+    (near(ax, minX) && near(bx, minX)) || (near(ax, maxX) && near(bx, maxX)) || (near(ay, minY) && near(by, minY)) || (near(ay, maxY) && near(by, maxY));
+  b.middle = [1e7, 1e7]; // not a building: see addTree
+  b.facade = 0;
+
+  // A bank: a wall from under the water up to the ground, facing the water (which is
+  // on the left going from a to b). Drawn like the raised walkways: pale stone.
+  const bank = (ax, ay, bx, by, drop) => {
+    const len = Math.hypot(bx - ax, by - ay);
+    if (len < 0.01) return;
+    const [ga, gb] = [ground(ax, ay), ground(bx, by)];
+    const corners = [
+      [ax, ga - drop - BANK_BELOW, -ay],
+      [bx, gb - drop - BANK_BELOW, -by],
+      [bx, gb, -by],
+      [ax, ga, -ay],
+    ];
+    for (const q of [0, 1, 2, 0, 2, 3]) b.vert(...corners[q], -(by - ay) / len, 0, -(bx - ax) / len, KIND.DECK, -1, 0);
+  };
+  const banks = (ring, drop) => {
+    for (let i = 0; i < ring.length; i += 2) {
+      const j = (i + 2) % ring.length;
+      if (!cutEdge(ring[i], ring[i + 1], ring[j], ring[j + 1])) bank(ring[i], ring[i + 1], ring[j], ring[j + 1], drop);
+    }
+  };
+
+  // outlines: rivers, lakes, ponds
+  data.waterPolys.forEach((ring, n) => {
+    const pts = toVecs(ring);
+    if (pts.length < 3) return;
+    const width = data.waterWidths?.[n] || 0; // how wide the river is; 0 for still water
+    const drop = width > 0 ? dropFor(width) : STILL_DROP;
+    for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(pts, [])) {
+      for (const p of [pts[i], pts[j], pts[k]]) b.vert(p.x, ground(p.x, p.y) - drop, -p.y, 0, 1, 0, KIND.WATER, -1, 0);
+    }
+    banks(ring, drop);
+  });
+  // islands have banks of their own
+  for (const ring of data.islands || []) banks(ring, RIVER_DROP);
+
+  // streams known only as a line: a strip of water with a bank each side
+  for (const line of data.waterLines) {
+    const hw = line.w / 2;
+    for (let i = 0; i < line.pts.length - 2; i += 2) {
+      // the piece of this stretch that is inside the tile (lines run a little past its edge)
+      let [ax, ay, bx, by] = line.pts.slice(i, i + 4);
+      let [from, to] = [0, 1];
+      const [dx, dy] = [bx - ax, by - ay];
+      for (const [p, q] of [[-dx, ax - minX], [dx, maxX - ax], [-dy, ay - minY], [dy, maxY - ay]]) {
+        if (p === 0) {
+          if (q < 0) from = 2; // parallel to this edge and outside it
+        } else if (p < 0) from = Math.max(from, q / p);
+        else to = Math.min(to, q / p);
+      }
+      if (from >= to) continue;
+      [ax, ay, bx, by] = [ax + dx * from, ay + dy * from, ax + dx * to, ay + dy * to];
+      const len = Math.hypot(bx - ax, by - ay);
+      if (len < 0.01) continue;
+      // where the stream runs through water that has an outline, the outline is the water
+      if (data.waterPolys.some((ring) => inRing((ax + bx) / 2, (ay + by) / 2, ring))) continue;
+      const [ux, uy] = [(bx - ax) / len, (by - ay) / len];
+      const [ox, oy] = [-uy * hw, ux * hw]; // sideways to the left bank
+      const drop = dropFor(line.w);
+      const [za, zb] = [ground(ax, ay) - drop, ground(bx, by) - drop];
+      // stretched a little at each end so bends don't leave gaps (as addRibbon does)
+      const [ex, ey] = [ux * hw * 0.5, uy * hw * 0.5];
+      const quad = [
+        [ax - ex + ox, za, -(ay - ey + oy)],
+        [ax - ex - ox, za, -(ay - ey - oy)],
+        [bx + ex - ox, zb, -(by + ey - oy)],
+        [bx + ex + ox, zb, -(by + ey + oy)],
+      ];
+      for (const q of [0, 1, 2, 0, 2, 3]) b.vert(...quad[q], 0, 1, 0, KIND.WATER, -1, 0);
+      bank(bx + ox, by + oy, ax + ox, ay + oy, drop); // left bank, water on its left going back
+      bank(ax - ox, ay - oy, bx - ox, by - oy, drop); // right bank
+    }
+  }
+}
+
+// Ground height at a map point (x east, y north) inside a tile.
+function groundAt(data, x, y) {
+  if (!data.terrain) return 0;
+  const { n, step, h } = data.terrain;
+  const gx = Math.min(n - 1.001, Math.max(0, (x - data.bounds.minX) / step));
+  const gy = Math.min(n - 1.001, Math.max(0, (y - data.bounds.minY) / step));
+  const i = Math.floor(gx);
+  const j = Math.floor(gy);
+  const ax = gx - i;
+  const ay = gy - j;
+  return (h[j * n + i] * (1 - ax) + h[j * n + i + 1] * ax) * (1 - ay) + (h[(j + 1) * n + i] * (1 - ax) + h[(j + 1) * n + i + 1] * ax) * ay;
+}
+
 // The smallest ball around a set of points (x, y, z, x, y, z...): three.js needs one
 // per mesh to tell quickly whether the mesh is in view.
 function boundingSphere(pos) {
@@ -460,6 +684,8 @@ export function prepareTile(data, firstId) {
   for (const road of data.roads) if (!road.bridge && !road.tunnel) addRibbon(flat, road.pts, road.w, KIND.ROAD, road.s);
   for (const ring of data.waterPolys) addPolygon(flat, ring, KIND.WATER, 0);
   for (const line of data.waterLines) addRibbon(flat, line.pts, line.w, KIND.WATER, 0);
+  // islands are land again (the water outline above covered them), shown as green
+  for (const ring of data.islands || []) addPolygon(flat, ring, KIND.GREEN, 0);
   // bridges go on after the water, so roads connect across streams
   for (const road of data.roads) if (road.bridge) addRibbon(flat, road.pts, road.w, KIND.ROAD, road.s);
   // while raised walkways are switched off, footbridges and their stairs are drawn flat instead of not at all
@@ -485,9 +711,25 @@ export function prepareTile(data, firstId) {
   firstTriangle[data.buildings.length] = solid.triangles;
   if (SHOW_WALKWAYS) for (const deck of data.decks || []) addDeck(solid, deck);
   for (const tunnel of data.tunnels || []) addTunnel(solid, tunnel);
+  addWater(solid, data);
+
+  // Street trees, as a mesh of their own so they can be shown only when walking.
+  let trees = null;
+  if (data.trees) {
+    const builder = new TintedBuilder();
+    const styles = data.trees.names.map(treeStyle);
+    data.trees.s.forEach((species, i) => {
+      const x = data.trees.pts[i * 2];
+      const y = data.trees.pts[i * 2 + 1];
+      addTree(builder, x, y, groundAt(data, x, y), styles[species]);
+    });
+    trees = builder.arrays(['pos', 'nor', 'kind', 'id', 'shade', 'base', 'style', 'center', 'tint']);
+    trees.sphere = boundingSphere(trees.pos);
+  }
 
   const solidArrays = solid.arrays(['pos', 'nor', 'kind', 'id', 'shade', 'base', 'style', 'center']);
   return {
+    trees,
     flat: flat.arrays(['pos', 'kind', 'shade']),
     cuts: cuts.triangles ? cuts.arrays(['pos']) : null,
     solid: solidArrays,
@@ -499,5 +741,6 @@ export function prepareTile(data, firstId) {
 // The memory blocks inside a prepared tile, for handing it between threads without copying.
 export function buffersOf(prepared) {
   const arrays = [...Object.values(prepared.flat), ...Object.values(prepared.cuts || {}), ...Object.values(prepared.solid), prepared.firstTriangle];
+  if (prepared.trees) arrays.push(...Object.values(prepared.trees).filter((a) => a instanceof Float32Array));
   return arrays.map((a) => a.buffer);
 }

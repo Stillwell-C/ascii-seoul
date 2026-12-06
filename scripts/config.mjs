@@ -29,6 +29,10 @@ export const OSM_DIR = new URL('../data/raw/osm/', import.meta.url); // one file
 export const SITES_PATH = new URL('../data/raw/sites.json', import.meta.url); // palace and temple grounds, whole city
 export const GREEN_PATH = new URL('../data/raw/green.json', import.meta.url); // large woods and parks, whole city
 export const TUNNELS_PATH = new URL('../data/raw/tunnels.json', import.meta.url); // road tunnels, whole city
+export const TREES_PATH = new URL('../data/raw/trees.json', import.meta.url); // street trees, whole city (see import-trees.mjs)
+// Ground heights for Seoul cut from the national 90 m elevation model (한반도90m_GRS80), as a text grid.
+// Made with:  gdal_translate -of AAIGrid -projwin 174000 570000 222000 534000 한반도90m_GRS80.img seoul-90m.asc
+export const DEM_PATH = new URL('../data/raw/dem/seoul-90m.asc', import.meta.url);
 export const BOUNDARIES_PATH = new URL('../data/raw/boundaries.json', import.meta.url); // district (구) outlines
 export const STATE_PATH = new URL('../data/build-state.json', import.meta.url); // what has been built from what
 export const OUT_DIR = new URL('../public/data/', import.meta.url);

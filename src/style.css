@@ -124,18 +124,24 @@ kbd {
   color: var(--dim);
 }
 
-#where:empty {
+#where:empty,
+#street:empty {
   display: none;
 }
 
-#legend {
+#street {
+  color: #e8eef5;
+  letter-spacing: 0.04em;
+}
+
+.legend {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 12px;
   max-width: 420px;
 }
 
-#legend:not(:empty) {
+.legend:not(:empty) {
   margin-top: 4px;
 }
 
@@ -233,7 +239,7 @@ body.touch .bottom-left {
     right: 12px;
   }
 
-  #legend {
+  .legend {
     max-width: none;
   }
 

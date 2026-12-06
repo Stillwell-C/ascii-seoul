@@ -1,13 +1,16 @@
-// Ground elevation, from the open "Terrarium" terrain tiles (no account needed).
+// Ground elevation. The rest of the pipeline only uses loadTerrain().heightAt(x, y).
 //
-// That data measures the top of whatever is there, so building roofs leak into
-// the "ground" downtown. It is cleaned up here by removing anything narrow that
-// sticks up, then smoothing. Hills survive; the densest tower clusters still
-// read somewhat high. A true bare-ground source could replace this file: the
-// rest of the pipeline only uses heightAt(x, y).
+// There are two sources. If the national elevation model has been put in
+// data/raw/dem/ (see DEM_PATH in config.mjs) it is used: a grid of ground heights
+// every 90 m, on the same national grid as the map. Otherwise the open "Terrarium"
+// terrain tiles are used (no account needed, fetched by the harvest). That data
+// measures the top of whatever is there, so building roofs leak into the "ground"
+// downtown; it is cleaned up here by removing anything narrow that sticks up, then
+// smoothing, and the densest tower clusters still read somewhat high.
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { GRID_BOUNDS, ORIGIN_GRID_XY, toLatLon } from './geo.mjs';
+import { DEM_PATH } from '../config.mjs';
 
 export const ZOOM = 14; // about 7.6 m per pixel at Seoul's latitude
 export const TERRAIN_DIR = new URL('../../data/raw/terrain/', import.meta.url);
@@ -122,9 +125,59 @@ const blur = (sigma) => {
   };
 };
 
+// ---------- the national elevation model ----------
+
+let model; // undefined: not looked for yet; null: not there
+
+// Reads the text grid: six lines saying where it is, then rows of heights from the north down.
+function loadModel() {
+  if (model !== undefined) return model;
+  model = null;
+  if (!fs.existsSync(DEM_PATH)) return model;
+  const lines = fs.readFileSync(DEM_PATH, 'utf8').split('\n');
+  const head = {};
+  for (const line of lines.slice(0, 6)) {
+    const [name, value] = line.trim().split(/\s+/);
+    head[name.toLowerCase()] = Number(value);
+  }
+  const { ncols: cols, nrows: rows, xllcorner: west, yllcorner: south, cellsize: cell, nodata_value: missing } = head;
+  const heights = new Float32Array(cols * rows);
+  for (let j = 0; j < rows; j++) {
+    const values = lines[6 + j].trim().split(/\s+/);
+    for (let i = 0; i < cols; i++) heights[j * cols + i] = Number(values[i]) === missing ? 0 : Number(values[i]); // no data: the sea
+  }
+  const at = (i, j) => heights[Math.min(rows - 1, Math.max(0, j)) * cols + Math.min(cols - 1, Math.max(0, i))];
+  // a smooth curve through four evenly spaced values, for a point t of the way from b to c
+  const curve = (a, b, c, d, t) => b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+  const [ox, oy] = ORIGIN_GRID_XY;
+  // Each height belongs to the middle of its 90 m square. Between them the ground is
+  // drawn as a smooth surface rather than flat facets, which would show as creases.
+  const heightAt = (x, y) => {
+    const gx = (x + ox - west) / cell - 0.5;
+    const gy = rows - 0.5 - (y + oy - south) / cell; // rows run from the north down
+    const i = Math.floor(gx);
+    const j = Math.floor(gy);
+    const across = (row) => curve(at(i - 1, row), at(i, row), at(i + 1, row), at(i + 2, row), gx - i);
+    return curve(across(j - 1), across(j), across(j + 1), across(j + 2), gy - j);
+  };
+  // the area it covers, on the national grid
+  model = { heightAt, minX: west, maxX: west + cols * cell, minY: south, maxY: south + rows * cell };
+  return model;
+}
+
 // Loads the terrain for the current work area and returns { heightAt(x, y) }, or null if
-// it hasn't been harvested. heightAt takes local meters and returns meters above sea level.
+// there is none. heightAt takes local meters and returns meters above sea level.
 export function loadTerrain() {
+  const dem = loadModel();
+  if (dem && GRID_BOUNDS.minX >= dem.minX && GRID_BOUNDS.maxX <= dem.maxX && GRID_BOUNDS.minY >= dem.minY && GRID_BOUNDS.maxY <= dem.maxY) {
+    return { heightAt: dem.heightAt };
+  }
+  return loadFromImages();
+}
+
+// ---------- the open terrain tiles ----------
+
+function loadFromImages() {
   const { x0, x1, y0, y1 } = terrainTileRange();
   const w = (x1 - x0 + 1) * 256;
   const h = (y1 - y0 + 1) * 256;

@@ -12,10 +12,14 @@
     <div class="hud top-left">
       <div id="title">SEOUL</div>
       <div id="where"></div>
+      <!-- on foot: the street you are on, or the streets that cross where you stand -->
+      <div id="street"></div>
       <!-- everything in here is what "hide info" hides -->
-      <div id="details">
+      <div id="details" hidden>
         <div id="stats"></div>
-        <div id="legend"></div>
+        <div id="legend" class="legend"></div>
+        <!-- the tree colors, while trees are showing -->
+        <div id="tree-legend" class="legend" hidden></div>
         <div id="overview-hint" hidden>colors show districts · click a name, or double-click the map, to go there</div>
       </div>
       <select id="districts" aria-label="Go to district"></select>
@@ -33,7 +37,8 @@
     <div id="buttons">
       <button id="btn-walk">walk</button>
       <button id="btn-run" hidden>run</button>
-      <button id="btn-windows" hidden>windows</button>
+      <button id="btn-textures" hidden>textures</button>
+      <button id="btn-trees" hidden>trees</button>
       <button id="btn-colors">colors</button>
       <button id="btn-info">info</button>
       <button id="btn-smaller" aria-label="Smaller text">A−</button>

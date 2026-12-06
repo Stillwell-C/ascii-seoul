@@ -143,6 +143,22 @@ function terrainGeometry(data) {
   return g;
 }
 
+// A mesh's worth of triangles (see Builder in tilework.js) as a three.js geometry.
+function solidGeometry(arrays, sphere) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', attribute(arrays.pos, 3));
+  geometry.setAttribute('normal', attribute(arrays.nor, 3));
+  geometry.setAttribute('aKind', attribute(arrays.kind, 1));
+  geometry.setAttribute('aId', attribute(arrays.id, 1));
+  geometry.setAttribute('aShade', attribute(arrays.shade, 1));
+  geometry.setAttribute('aBase', attribute(arrays.base, 1));
+  geometry.setAttribute('aStyle', attribute(arrays.style, 1));
+  geometry.setAttribute('aCenter', attribute(arrays.center, 2));
+  geometry.setAttribute('aTint', attribute(arrays.tint, 3));
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(...sphere.center), sphere.radius);
+  return geometry;
+}
+
 // Builds one map tile: its ground (a terrain mesh wearing the land picture) and
 // everything with height.
 // prepared: the tile's triangles, from prepareTile in tilework.js.
@@ -156,21 +172,14 @@ export function buildTile(data, prepared, renderer, material) {
   terrainMesh.renderOrder = 0;
 
   const { solid, firstTriangle } = prepared; // firstTriangle[i] is where building i starts
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', attribute(solid.pos, 3));
-  geometry.setAttribute('normal', attribute(solid.nor, 3));
-  geometry.setAttribute('aKind', attribute(solid.kind, 1));
-  geometry.setAttribute('aId', attribute(solid.id, 1));
-  geometry.setAttribute('aShade', attribute(solid.shade, 1));
-  geometry.setAttribute('aBase', attribute(solid.base, 1));
-  geometry.setAttribute('aStyle', attribute(solid.style, 1));
-  geometry.setAttribute('aCenter', attribute(solid.center, 2));
   // per-vertex color, filled in later for buildings (see paint below)
-  geometry.setAttribute('aTint', attribute(new Float32Array(solid.pos.length), 3));
-  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(...prepared.sphere.center), prepared.sphere.radius);
-
+  const geometry = solidGeometry({ ...solid, tint: new Float32Array(solid.pos.length) }, prepared.sphere);
   const buildingMesh = new THREE.Mesh(geometry, material);
   buildingMesh.renderOrder = 1;
+
+  // street trees, if the tile has any: only shown when walking (see tiles.js)
+  const treeMesh = prepared.trees ? new THREE.Mesh(solidGeometry(prepared.trees, prepared.trees.sphere), material) : null;
+  if (treeMesh) treeMesh.renderOrder = 1;
 
   // Which building (0-based within this tile) a triangle of buildingMesh belongs to.
   const buildingAt = (triangle) => {
@@ -216,7 +225,8 @@ export function buildTile(data, prepared, renderer, material) {
     terrainMaterial.dispose();
     land.dispose();
     buildingMesh.geometry.dispose();
+    treeMesh?.geometry.dispose();
   };
 
-  return { meshes: [terrainMesh, buildingMesh], terrainMesh, buildingMesh, buildingAt, paint, heightAt, dispose };
+  return { meshes: [terrainMesh, buildingMesh, ...(treeMesh ? [treeMesh] : [])], terrainMesh, buildingMesh, treeMesh, buildingAt, paint, heightAt, dispose };
 }

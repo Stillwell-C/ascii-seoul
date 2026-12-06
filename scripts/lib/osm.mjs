@@ -363,7 +363,9 @@ export function osmLayers(elements, bounds, elevated, hidden = new Set()) {
   const roads = [];
   const plazas = [];
   const waterPolys = [];
+  const waterWidths = []; // for each of waterPolys: how wide the river is in meters, or 0 for still water
   const waterLines = [];
+  const islands = []; // land standing in the water: the holes in water outlines
   const green = [];
 
   for (const el of elements) {
@@ -383,14 +385,33 @@ export function osmLayers(elements, bounds, elevated, hidden = new Set()) {
         const road = { w: r1(width), s: spec[1], pts: flat(line) };
         if (bridge) road.bridge = 1; // drawn over water instead of under it
         if (isRoadTunnel(tags)) road.tunnel = 1; // drawn dashed, so the road visibly continues
+        // the street's name, shown when you walk along it
+        if (tags.name) road.name = tags.name;
+        if (tags['name:en'] && tags['name:en'] !== tags.name) road.nameEn = tags['name:en'];
         roads.push(road);
       }
     } else if (tags.natural === 'water') {
+      // Rivers, streams and canals flow in a channel below their banks; lakes, ponds,
+      // reservoirs and the rest are still water lying level with the ground.
+      const flowing = /^(river|stream|canal|drain|ditch)$/.test(tags.water || '');
       for (const poly of polygonsOf(el)) {
         const ring = clipPolygon(poly.outer, bounds);
-        if (ring) waterPolys.push(flat(ring));
+        if (!ring) continue;
+        waterPolys.push(flat(ring));
+        // Width of the whole outline, not just the part in this tile: for a long shape,
+        // about twice its area divided by the distance round it.
+        let around = 0;
+        poly.outer.forEach(([x, y], i) => {
+          const [nx, ny] = poly.outer[(i + 1) % poly.outer.length];
+          around += Math.hypot(nx - x, ny - y);
+        });
+        waterWidths.push(flowing ? Math.max(1, Math.round((2 * Math.abs(signedArea(poly.outer))) / around)) : 0);
+        for (const hole of poly.holes) {
+          const island = clipPolygon(hole, bounds);
+          if (island) islands.push(flat(island));
+        }
       }
-    } else if (tags.waterway && el.type === 'way' && el.geometry && tags.tunnel !== 'yes' && tags.tunnel !== 'culvert') {
+    } else if (/^(river|stream|canal|drain|ditch)$/.test(tags.waterway || '') && el.type === 'way' && el.geometry && tags.tunnel !== 'yes' && tags.tunnel !== 'culvert') {
       // Just the centerline; where the map has the real outline it comes through as a polygon above.
       const width = parseFloat(tags.width) || (tags.waterway === 'river' ? 12 : 6);
       for (const line of clipLine(lineOf(el.geometry), padded)) waterLines.push({ w: r1(width), pts: flat(line) });
@@ -403,5 +424,5 @@ export function osmLayers(elements, bounds, elevated, hidden = new Set()) {
   }
 
   roads.sort((a, b) => a.s - b.s); // minor roads first, so major roads draw on top
-  return { roads, plazas, waterPolys, waterLines, green, decks };
+  return { roads, plazas, waterPolys, waterWidths, waterLines, islands, green, decks };
 }

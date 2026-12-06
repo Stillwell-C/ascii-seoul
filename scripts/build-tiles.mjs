@@ -14,7 +14,8 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { encodeTile } from '../src/tilecodec.js';
-import { TILE_SIZE, TITLE, OSM_DIR, OUT_DIR, SITES_PATH, GREEN_PATH, TUNNELS_PATH, BOUNDARIES_PATH, STATE_PATH, VWORLD_BASE } from './config.mjs';
+import { TILE_SIZE, TITLE, OSM_DIR, OUT_DIR, SITES_PATH, GREEN_PATH, TUNNELS_PATH, BOUNDARIES_PATH, TREES_PATH, DEM_PATH, STATE_PATH, VWORLD_BASE } from './config.mjs';
+import { treesIn } from './lib/trees.mjs';
 import { readArgs } from './lib/args.mjs';
 import { ORIGIN, chunkGridBounds, inBounds, pointInRing, setWorkArea, tilesOfChunk } from './lib/geo.mjs';
 import { loadOsm, osmBuildings, osmBuildingHints, osmElevated, osmFile, osmHistoric, osmLandmarks, osmLayers } from './lib/osm.mjs';
@@ -80,7 +81,7 @@ function inputsOf(cx, cy, key) {
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) terrain.push(stamp(new URL(`${ZOOM}_${x}_${y}.png`, TERRAIN_DIR)));
   return crypto
     .createHash('sha1')
-    .update([rulesFingerprint, stamp(osmFile(key)), stamp(SITES_PATH), stamp(GREEN_PATH), stamp(TUNNELS_PATH), stamp(BOUNDARIES_PATH), useVworld ? stamp(`${VWORLD_BASE}.shp`) : 'osm-buildings', ...terrain].join('|'))
+    .update([rulesFingerprint, stamp(osmFile(key)), stamp(SITES_PATH), stamp(GREEN_PATH), stamp(TUNNELS_PATH), stamp(BOUNDARIES_PATH), stamp(TREES_PATH), stamp(DEM_PATH), useVworld ? stamp(`${VWORLD_BASE}.shp`) : 'osm-buildings', ...terrain].join('|'))
     .digest('hex');
 }
 
@@ -245,7 +246,7 @@ function buildChunk(cx, cy, key) {
     const lean = mine.map(({ id, basements, ...building }) => building);
     fs.writeFileSync(
       new URL(`${tile.key}.bin`, tilesDir),
-      encodeTile({ key: tile.key, bounds: tile.bounds, gu, terrain: { n, step: STEP, h }, buildings: lean, ...layers, tunnels: tunnelsIn(tile.bounds) }),
+      encodeTile({ key: tile.key, bounds: tile.bounds, gu, terrain: { n, step: STEP, h }, buildings: lean, ...layers, tunnels: tunnelsIn(tile.bounds), trees: treesIn(tile.bounds) }),
     );
     tiles.push({ key: tile.key, bounds: tile.bounds, buildings: mine.length, heights });
     // this tile's part of the zoomed-out city map
@@ -321,9 +322,12 @@ fs.writeFileSync(
     // the 25 구, for jumping around the map (only those whose middle falls on a built tile)
     districts: districts().filter((d) => tiles.some((t) => d.x >= t.bounds.minX && d.x < t.bounds.maxX && d.y >= t.bounds.minY && d.y < t.bounds.maxY)),
     buildings: total,
+    trees: tiles.reduce((sum, t) => sum + (treesIn(t.bounds)?.s.length || 0), 0), // street trees on the map
     heights,
     source: useVworld ? 'V-World GIS건물통합정보 + OpenStreetMap' : 'OpenStreetMap',
-    attribution: useVworld ? '건물: 국토교통부 V-World · roads: © OpenStreetMap contributors' : '© OpenStreetMap contributors (ODbL)',
+    attribution:
+      (useVworld ? '건물: 국토교통부 V-World · roads: © OpenStreetMap contributors' : '© OpenStreetMap contributors (ODbL)') +
+      (fs.existsSync(TREES_PATH) ? ' · 가로수: 서울특별시' : ''),
   }),
 );
 

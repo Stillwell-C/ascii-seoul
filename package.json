@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "harvest": "node scripts/harvest.mjs",
+    "trees": "node scripts/import-trees.mjs",
     "tiles": "node scripts/build-tiles.mjs"
   },
   "dependencies": {
