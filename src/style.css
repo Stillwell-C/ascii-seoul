@@ -1,0 +1,253 @@
+:root {
+  --text: #9fb4c4;
+  --dim: #5d7080;
+  --bg: rgba(4, 6, 9, 0.9);
+  font-family: 'DejaVu Sans Mono', 'JetBrains Mono', 'Fira Code', Menlo, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* the hidden attribute always wins, even over rules that set display */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  background: #04060a;
+  color: var(--text);
+}
+
+#view {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh; /* phones: the visible height, not counting browser bars */
+  cursor: grab;
+  touch-action: none;
+}
+
+#view:active {
+  cursor: grabbing;
+}
+
+.hud {
+  position: fixed;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  background: var(--bg);
+  pointer-events: none;
+}
+
+.bottom-left,
+.top-right {
+  white-space: pre-line;
+}
+
+.top-left {
+  top: 12px;
+  left: 12px;
+}
+
+.bottom-left {
+  bottom: 12px;
+  left: 12px;
+  color: var(--dim);
+}
+
+.top-right {
+  top: 12px;
+  right: 12px;
+  color: #ffd9ee;
+  border-left: 2px solid #ff59bf;
+  max-width: min(360px, 60vw);
+}
+
+#title {
+  color: #e8f1f7;
+  letter-spacing: 0.08em;
+}
+
+kbd {
+  font: inherit;
+  color: var(--text);
+}
+
+#crosshair {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 16px;
+  color: #ffd9ee;
+  pointer-events: none;
+}
+
+#gu-labels button {
+  position: fixed;
+  left: 0;
+  top: 0;
+  padding: 1px 5px;
+  font: inherit;
+  font-size: 12px;
+  color: #fff;
+  background: rgba(4, 6, 9, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+  will-change: transform;
+}
+
+#gu-labels button:hover {
+  color: #04060a;
+  background: #ffd27a;
+}
+
+#where {
+  color: #ffd27a;
+  letter-spacing: 0.04em;
+}
+
+#overview-hint {
+  margin-top: 4px;
+  color: var(--dim);
+}
+
+#where:empty {
+  display: none;
+}
+
+#legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  max-width: 420px;
+}
+
+#legend:not(:empty) {
+  margin-top: 4px;
+}
+
+#districts {
+  margin-top: 8px;
+  padding: 3px 6px;
+  font: inherit;
+  color: var(--text);
+  background: #0b1016;
+  border: 1px solid #2a3a48;
+  pointer-events: auto; /* the rest of the panel lets clicks through to the map */
+  cursor: pointer;
+}
+
+#loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+/* ---------- touch screens ---------- */
+
+#buttons {
+  position: fixed;
+  right: 10px;
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  display: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 70vw;
+  pointer-events: none; /* only the buttons themselves take touches, not the gaps between them */
+}
+
+#buttons button {
+  pointer-events: auto;
+}
+
+body.touch #buttons {
+  display: flex;
+}
+
+#buttons button {
+  min-width: 46px;
+  min-height: 42px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 13px;
+  color: #e8f1f7;
+  background: rgba(11, 16, 22, 0.88);
+  border: 1px solid #2a3a48;
+  border-radius: 4px;
+}
+
+#buttons button.on {
+  color: #04060a;
+  background: #9fb4c4;
+}
+
+#stick {
+  position: fixed;
+  width: 112px;
+  height: 112px;
+  margin: -56px 0 0 -56px;
+  border: 1px solid rgba(159, 180, 196, 0.5);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+#stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(159, 180, 196, 0.45);
+  transform: translate(-50%, -50%);
+}
+
+/* keyboard hints make way for the buttons */
+body.touch .bottom-left {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .hud {
+    font-size: 11px;
+  }
+
+  .top-left {
+    right: 12px;
+  }
+
+  #legend {
+    max-width: none;
+  }
+
+  /* building details move under the main panel instead of beside it */
+  .top-right {
+    top: auto;
+    right: 12px;
+    left: 12px;
+    bottom: calc(110px + env(safe-area-inset-bottom));
+    max-width: none;
+  }
+
+
+  .bottom-left {
+    display: none;
+  }
+}

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>ASCII Seoul</title>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="loading">loading seoul…</div>
+
+    <div class="hud top-left">
+      <div id="title">SEOUL</div>
+      <div id="where"></div>
+      <!-- everything in here is what "hide info" hides -->
+      <div id="details">
+        <div id="stats"></div>
+        <div id="legend"></div>
+        <div id="overview-hint" hidden>colors show districts · click a name, or double-click the map, to go there</div>
+      </div>
+      <select id="districts" aria-label="Go to district"></select>
+    </div>
+
+    <div class="hud top-right" id="info" hidden></div>
+
+    <!-- district names over the zoomed-out map; click one to go there -->
+    <div id="gu-labels" hidden></div>
+
+    <div class="hud bottom-left" id="help"></div>
+    <div id="crosshair" hidden>+</div>
+
+    <!-- on-screen controls, shown on touch screens only -->
+    <div id="buttons">
+      <button id="btn-walk">walk</button>
+      <button id="btn-run" hidden>run</button>
+      <button id="btn-windows" hidden>windows</button>
+      <button id="btn-colors">colors</button>
+      <button id="btn-info">info</button>
+      <button id="btn-smaller" aria-label="Smaller text">A−</button>
+      <button id="btn-bigger" aria-label="Larger text">A+</button>
+    </div>
+    <div id="stick" hidden><div id="stick-knob"></div></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
