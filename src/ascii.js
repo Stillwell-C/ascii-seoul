@@ -193,7 +193,12 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
       // style (FACADE) chosen from its use and size. Changes the brightness and color of
       // the wall, and turns window panes into kind WINDOW.
       void facade(inout float kind, inout float bright, inout vec3 tint) {
-        float seed = mod(vId, 4093.0); // a small number per building, to draw random choices from
+        // A small number per building, to draw random choices from. The building's number
+        // is rounded first: it reaches the pixel by way of the graphics chip's blending between
+        // corners, and on phones that can leave it a hair off a whole number, differently at
+        // every pixel. Unrounded, each pixel then makes its own random choices and the wall
+        // dissolves into speckle.
+        float seed = mod(floor(vId + 0.5), 4093.0);
         vec3 n = normalize(vNormal);
         float u = vWorld.x * -n.z + vWorld.z * n.x; // meters along the wall
         float v = vAbove; // meters above the ground
@@ -490,7 +495,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
           }
         } else if (kind == ${KIND.ROOF}.0) {
           // taller buildings get denser roof characters, so height reads from above
-          bright = 0.2 + 0.78 * sqrt(vShade) + 0.1 * (hash(vec2(mod(vId, 4093.0), 7.0)) - 0.5);
+          bright = 0.2 + 0.78 * sqrt(vShade) + 0.1 * (hash(vec2(mod(floor(vId + 0.5), 4093.0), 7.0)) - 0.5);
           // sloping roofs (tiled halls, spires) are shaded by which way each face looks
           vec3 slope = normalize(vNormal);
           if (slope.y < 0.98) bright = 0.3 + 0.65 * (0.5 + 0.5 * dot(slope, uSun));
