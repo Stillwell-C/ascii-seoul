@@ -83,6 +83,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
         uFog: shared.uniforms.uFog,
         uSun: shared.uniforms.uSun,
         uDetail: shared.uniforms.uDetail,
+        uSimple: shared.uniforms.uSimple,
         uDetailRange: shared.uniforms.uDetailRange,
         uDetailFar: shared.uniforms.uDetailFar,
         uCellPx: shared.uniforms.uCellPx,
@@ -90,6 +91,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
     : {
         uHover: { value: -1 },
         uDetail: { value: 0 }, // 1 = draw windows and wall textures (walk mode)
+        uSimple: { value: 0 }, // 1 = plain walls and plain windows only (small screens)
         uDetailRange: { value: 150 }, // meters: buildings nearer than this get the full treatment
         uDetailFar: { value: 450 }, // meters: out to here they get a simpler version
         uCellPx: { value: new THREE.Vector2(4, 7) }, // size of one character on screen, in pixels
@@ -163,6 +165,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
       varying vec3 vTint;
       uniform vec2 uCellPx;
       uniform float uDetail;
+      uniform float uSimple;
       #define uDetailOff (uDetail < 0.5)
       layout(location = 1) out highp vec4 outTint; // the second image: building color
       #ifdef TERRAIN
@@ -205,7 +208,11 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
         bool traditional = style == ${FACADE.TRADITIONAL}.0;
         // Full detail up close. The middle tier keeps windows, floor bands and broad
         // shading but drops fine wall materials, piers, signs and window variety.
-        bool full = vDetail > 1.5;
+        // On a small screen there are too few characters for any of that: the fine detail
+        // and the extra colors blur into mud. There, walls are one flat color and windows
+        // are plain, so the two stand clearly apart.
+        bool simple = uSimple > 0.5;
+        bool full = vDetail > 1.5 && !simple;
 
         // size of one floor and one window bay, in meters
         float floorH = 3.3 + 0.5 * r2;
@@ -256,6 +263,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
         // patches a few meters across and streaks running down: visible from a long way off
         float tex = 0.86 + 0.28 * cloud(vec2(u, v) / 3.5 + seed);
         tex *= 0.92 + 0.16 * cloud(vec2(u / 0.9 + seed, v / 10.0));
+        if (simple && !traditional) tex = 1.0;
 
         if (!full || traditional) {
           // middle tier, and timber halls: no brick or tile, just the broad patches above
@@ -303,7 +311,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
 
         // The material also picks the characters the wall is written in, so brick, timber
         // and sheet metal read differently without touching the building's color.
-        if (!traditional) {
+        if (!traditional && !simple) {
           if (material == 0.0) kind = ${KIND.BRICK}.0;
           else if (material == 4.0) kind = ${KIND.METAL}.0;
           else if (material == 5.0) kind = ${KIND.TIMBER}.0;
@@ -317,7 +325,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
         bool ground = v < storey && groupUp < 1.5;
         bool parapet = vShade < 0.999 && v > total - 0.9; // solid strip under the roof line
         // a second color for trim: the building's own color shifted round
-        vec3 accent = mix(tint, tint.brg, 0.45);
+        vec3 accent = simple ? tint : mix(tint, tint.brg, 0.45);
 
         if (traditional) {
           // timber hall: red posts at each bay, slatted doors, a painted band under the eaves
@@ -372,6 +380,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
             if (fg >= 0.74) {
               float sign = hash(vec2(col, seed));
               tint = 0.55 + 0.45 * cos(6.2832 * (sign + vec3(0.0, 0.33, 0.67)));
+              if (simple) tint = mix(vTint, vec3(1.0), 0.45); // a pale band in the building's own color
               bright = 0.8;
               if (full && du < 0.3) bright *= hash(vec2(floor(u / 0.5), seed)) < 0.6 ? 1.0 : 0.6; // lettering
               return;
@@ -406,10 +415,12 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
           if (w2 > 0.82) tint = vec3(0.82, 0.92, 1.0);
           if (w2 > 0.95) tint = vec3(0.45, 0.62, 1.0);
           bright = 0.6 + 0.38 * w1;
+          if (simple) { tint = vec3(1.0, 0.86, 0.6); bright = 0.85; } // every lit window the same warm light
         } else if (!full) {
           // middle tier: every unlit window is the same plain dark glass
           tint = mix(vec3(0.2, 0.34, 0.5), tint, 0.22);
           bright = 0.2;
+          if (simple) tint = vec3(0.22, 0.36, 0.52); // and none of the wall's color in the glass
         } else if (w2 < 0.18) {
           // curtains drawn: pale, picking up the building's color
           tint = mix(vec3(0.78, 0.75, 0.68), tint, 0.3);
