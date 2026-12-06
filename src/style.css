@@ -257,3 +257,49 @@ body.touch .bottom-left {
     display: none;
   }
 }
+
+#minimap {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  border: 1px solid #2a3a48;
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+/* ---------- phones and other small or touch screens (body.compact, set in main.js) ---------- */
+
+/* The corners are taken (buttons bottom right, building details along the bottom), so
+   the minimap becomes a small round one in the top right corner... */
+body.compact #minimap {
+  top: 12px;
+  right: 12px;
+  bottom: auto;
+  border-radius: 50%;
+}
+
+/* ...and the main panel is smaller and leaves that corner free */
+body.compact .top-left {
+  right: auto;
+  max-width: calc(100vw - 140px);
+  padding: 6px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+body.compact #districts {
+  max-width: 100%;
+  margin-top: 6px;
+}
+
+/* on a wide touch screen the building details stay top right, below the minimap */
+body.compact .top-right {
+  top: 126px;
+}
+
+@media (max-width: 640px) {
+  /* on a narrow one they are along the bottom (see above) */
+  body.compact .top-right {
+    top: auto;
+  }
+}

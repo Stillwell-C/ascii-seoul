@@ -8,6 +8,7 @@ import { setupTouch } from './touch.js';
 import { loadOverview } from './overview.js';
 import './style.css';
 import { TREE_KEY } from './trees.js';
+import { Minimap } from './minimap.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
@@ -16,6 +17,9 @@ const canvas = $('view');
 // (Judged by the main pointing device, so a laptop with a touchscreen still counts as a desktop.)
 const touch = window.matchMedia('(pointer: coarse)').matches;
 document.body.classList.toggle('touch', touch);
+// phones, and narrow windows: a smaller panel and a small round minimap (see style.css)
+const compact = touch || window.innerWidth <= 640;
+document.body.classList.toggle('compact', compact);
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, touch ? 1.5 : 2));
@@ -67,6 +71,9 @@ const tiles = new Tiles({
   },
 });
 
+const minimap = new Minimap($('minimap'), tiles, compact);
+const minimapFacing = new THREE.Vector3();
+
 // How far the camera can see, in meters. Things fade out toward this distance,
 // and tiles are loaded out to it. Zoomed out, you see further.
 function viewRange() {
@@ -96,7 +103,7 @@ const HELP = {
     '<kbd>[</kbd> <kbd>]</kbd> text size · <kbd>c</kbd> colors · <kbd>i</kbd> info · <kbd>r</kbd> raw view',
   walk:
     '<kbd>mouse</kbd> look · <kbd>W A S D</kbd> move · <kbd>shift</kbd> run\n' +
-    '<kbd>esc</kbd> or <kbd>f</kbd> back to the map · <kbd>t</kbd> textures on/off · <kbd>g</kbd> trees on/off\n' +
+    '<kbd>esc</kbd> or <kbd>f</kbd> back to the map · <kbd>t</kbd> textures on/off · <kbd>g</kbd> trees on/off · <kbd>m</kbd> minimap\n' +
     '<kbd>[</kbd> <kbd>]</kbd> text size · <kbd>c</kbd> colors · <kbd>i</kbd> info · <kbd>r</kbd> raw view',
 };
 
@@ -106,6 +113,7 @@ const fontSize = touch ? { map: 9, walk: 5 } : { map: 12, walk: 6 };
 ascii.setFontSize(fontSize.map);
 let facades = true; // wall textures and windows, shown on foot only (t toggles)
 let trees = true; // street trees, shown on foot only (g toggles)
+let minimapOn = true; // the small map in the corner, on foot only (m toggles)
 let savedView = null;
 $('help').innerHTML = HELP.map;
 
@@ -126,7 +134,7 @@ function enterWalk(point) {
     return;
   }
   mode = 'walk';
-  showTrees();
+  showWalkExtras();
   savedView = { position: camera.position.clone(), target: controls.target.clone() };
   // keep facing the way the map camera was facing
   const facing = camera.getWorldDirection(new THREE.Vector3());
@@ -159,7 +167,7 @@ function exitWalk() {
   controls.enabled = true;
   controls.update();
   tiles.trim(); // walking loads far more tiles than the view from above needs
-  showTrees();
+  showWalkExtras();
   setHovered(-1);
   ascii.setFontSize(fontSize.map);
   ascii.material.uniforms.uFill.value = 0;
@@ -227,12 +235,13 @@ $('btn-run').addEventListener('click', () => {
   updateButtons();
 });
 
-// Street trees are drawn only on foot, and only if they haven't been switched off.
-// Their color key shows whenever they do.
-function showTrees() {
+// The things that belong to walking: street trees (only if they haven't been switched
+// off; their color key shows whenever they do) and the minimap.
+function showWalkExtras() {
   const on = mode === 'walk' && trees;
   tiles.setTrees(on);
   $('tree-legend').hidden = !on;
+  $('minimap').hidden = !(mode === 'walk' && minimapOn);
 }
 
 function updateButtons() {
@@ -504,9 +513,12 @@ window.addEventListener('keydown', (e) => {
     facades = !facades;
     if (mode === 'walk') material.uniforms.uDetail.value = facades ? 1 : 0;
     updateButtons();
+  } else if (e.key === 'm') {
+    minimapOn = !minimapOn;
+    showWalkExtras();
   } else if (e.key === 'g') {
     trees = !trees;
-    showTrees();
+    showWalkExtras();
     updateButtons();
   } else if (e.key === 'c') {
     look = (look + 1) % LOOKS.length;
@@ -533,7 +545,7 @@ window.addEventListener('resize', () => {
 
 // In development (or with ?debug in the address), expose the main objects
 // for poking at from the browser console.
-if (import.meta.env.DEV || location.search.includes('debug')) window.seoul = { camera, controls, tiles, walker };
+if (import.meta.env.DEV || location.search.includes('debug')) window.seoul = { camera, controls, tiles, walker, minimap };
 
 // ---------- draw ----------
 
@@ -579,5 +591,9 @@ renderer.setAnimationLoop(() => {
   }
   updateHover(time);
   updateWhere(time);
+  if (mode === 'walk' && minimapOn) {
+    const facing = camera.getWorldDirection(minimapFacing);
+    minimap.update(camera.position.x, camera.position.z, facing.x, facing.z, time);
+  }
   ascii.render(scene, camera, time);
 });
