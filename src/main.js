@@ -72,9 +72,9 @@ const tiles = new Tiles({
 });
 
 const minimap = new Minimap($('minimap'), tiles, compact);
-// small screens get plain walls and plain windows: fine textures only blur there
-// (add ?full to the address to see the full textures on a small screen anyway)
-material.uniforms.uSimple.value = compact && !location.search.includes('full') ? 1 : 0;
+// Plain walls and plain windows, for comparison or for a screen too small for the
+// full textures: add ?simple to the address.
+material.uniforms.uSimple.value = location.search.includes('simple') ? 1 : 0;
 const minimapFacing = new THREE.Vector3();
 
 // How far the camera can see, in meters. Things fade out toward this distance,
