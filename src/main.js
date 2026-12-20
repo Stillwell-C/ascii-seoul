@@ -8,8 +8,11 @@ import { setupTouch } from './touch.js';
 import { loadOverview } from './overview.js';
 import './style.css';
 import { TREE_KEY } from './trees.js';
+import { RaceMenu } from './racemenu.js';
 import { Minimap } from './minimap.js';
 import { Moon } from './moon.js';
+import { Car, MODELS } from './car.js';
+import { TimeTrial } from './race.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
@@ -79,7 +82,19 @@ scene.add(moon.mesh);
 // Plain walls and plain windows, for comparison or for a screen too small for the
 // full textures: add ?simple to the address.
 material.uniforms.uSimple.value = location.search.includes('simple') ? 1 : 0;
+// The neon look for walls, signs and windows. On by default; n still switches it off and on,
+// but it is not listed in the on-screen help for now.
+let neon = true;
+material.uniforms.uRetro.value = 1;
 const minimapFacing = new THREE.Vector3();
+
+// the car, for driving the streets (v, when at street level)
+// (your car is a different model each visit)
+const car = new Car(camera, walker, scene, material.uniforms.uSun, { model: Number(new URLSearchParams(location.search).get('car') ?? Math.floor(Math.random() * MODELS.length)) }); // ?car=0…3 picks one
+let driving = false;
+// a timed lap of a marked circuit (l)
+const raceMenu = new RaceMenu($('race-menu'), import.meta.env.BASE_URL, (chosen) => startRace(chosen));
+const race = new TimeTrial({ car, walker, scene, minimap, element: $('race'), baseUrl: import.meta.env.BASE_URL, scene, sun: material.uniforms.uSun, cell: material.uniforms.uCellPx });
 
 // How far the camera can see, in meters. Things fade out toward this distance,
 // and tiles are loaded out to it. Zoomed out, you see further.
@@ -106,11 +121,15 @@ function updateStats() {
 const HELP = {
   map:
     '<kbd>drag</kbd> pan · <kbd>right-drag</kbd> rotate · <kbd>scroll</kbd> zoom (all the way out for the whole city)\n' +
-    '<kbd>double-click</kbd> or <kbd>f</kbd> walk the streets\n' +
+    '<kbd>double-click</kbd> or <kbd>f</kbd> walk the streets · <kbd>v</kbd> drive · <kbd>k</kbd> race\n' +
     '<kbd>[</kbd> <kbd>]</kbd> text size · <kbd>c</kbd> colors · <kbd>i</kbd> info · <kbd>r</kbd> raw view',
   walk:
-    '<kbd>mouse</kbd> look · <kbd>W A S D</kbd> move · <kbd>shift</kbd> run\n' +
+    '<kbd>mouse</kbd> look · <kbd>W A S D</kbd> move · <kbd>shift</kbd> run · <kbd>v</kbd> drive\n' +
     '<kbd>esc</kbd> or <kbd>f</kbd> back to the map · <kbd>t</kbd> textures on/off · <kbd>g</kbd> trees on/off · <kbd>m</kbd> minimap\n' +
+    '<kbd>[</kbd> <kbd>]</kbd> text size · <kbd>c</kbd> colors · <kbd>i</kbd> info · <kbd>r</kbd> raw view',
+  drive:
+    '<kbd>W</kbd> go · <kbd>S</kbd> brake, reverse · <kbd>A D</kbd> steer · <kbd>space</kbd> handbrake\n' +
+    '<kbd>k</kbd> race menu · <kbd>v</kbd> get out · <kbd>esc</kbd> or <kbd>f</kbd> back to the map · <kbd>t</kbd> textures · <kbd>g</kbd> trees · <kbd>m</kbd> minimap\n' +
     '<kbd>[</kbd> <kbd>]</kbd> text size · <kbd>c</kbd> colors · <kbd>i</kbd> info · <kbd>r</kbd> raw view',
 };
 
@@ -129,6 +148,16 @@ function groundPoint(screen) {
   raycaster.setFromCamera(screen, camera);
   raycaster.far = Infinity;
   const hit = raycaster.intersectObjects(tiles.terrainMeshes, false)[0];
+  // A raised road in the way comes first: step down the line of sight to the ground, and
+  // stop where it passes through a deck.
+  const { origin, direction } = raycaster.ray;
+  const far = hit ? hit.distance : 3000;
+  const spot = new THREE.Vector3();
+  for (let d = Math.max(0, far - 1500); d < far; d += 0.5) {
+    spot.copy(origin).addScaledVector(direction, d);
+    const deck = walker.viaductNear(spot.x, -spot.z, spot.y, 0.6);
+    if (deck) return spot.setY(deck.h);
+  }
   return hit ? hit.point : controls.target.clone();
 }
 
@@ -151,7 +180,7 @@ function enterWalk(point) {
   camera.near = 0.3;
   camera.far = 4000;
   camera.updateProjectionMatrix();
-  walker.enter(point.x, point.z, facing.x, facing.z, !touch);
+  walker.enter(point.x, point.z, facing.x, facing.z, !touch, point.y);
   ascii.setFontSize(fontSize.walk);
   ascii.material.uniforms.uFill.value = 0.4; // tint behind the text, so surfaces read as solid
   material.uniforms.uDetail.value = facades ? 1 : 0;
@@ -161,8 +190,60 @@ function enterWalk(point) {
   updateButtons();
 }
 
+// Get in the car, which appears where you stand, pointing the way you are looking.
+function startDriving() {
+  if (mode !== 'walk' || driving) return;
+  driving = true;
+  const facing = camera.getWorldDirection(new THREE.Vector3());
+  car.enter(camera.position.x, camera.position.z, facing.x, facing.z, walker.feet);
+  setHovered(-1);
+  $('help').innerHTML = HELP.drive;
+  $('crosshair').hidden = true;
+  $('speed').hidden = false;
+  updateButtons();
+}
+
+// Get out, and stand beside the car. It stays parked there until you leave the street.
+// leaving: going back to the map, so there is no need to be stood anywhere
+function stopDriving(leaving = false) {
+  if (!driving) return;
+  race.stop();
+  driving = false;
+  car.exit();
+  walker.inTunnel = false;
+  walker.raised = false;
+  camera.fov = 70;
+  camera.updateProjectionMatrix();
+  const ahead = { x: Math.cos(car.heading), z: -Math.sin(car.heading) };
+  // on the driver's side (the left), looking the way the car points
+  if (!leaving) walker.enter(car.worldX + ahead.z * 1.7, car.worldZ - ahead.x * 1.7, ahead.x, ahead.z, !touch && !walker.look.isLocked, car.height);
+  $('speed').hidden = true;
+  if (mode === 'walk') {
+    $('help').innerHTML = HELP.walk;
+    $('crosshair').hidden = false;
+  }
+  updateButtons();
+}
+
+// A time trial or a race: takes you to the circuit's start line, in the car.
+// course: which circuit. rivals: how many computer cars to race (0: a time trial).
+// laps: how long the race is. skill: how good the computer cars are, about 0.6 to 1.
+async function startRace({ course, rivals, laps, skill }) {
+  const start = await race.load(course);
+  if (mode === 'map') {
+    if (overviewOn) setOverview(false);
+    enterWalk(new THREE.Vector3(start.x, 0, start.z));
+  }
+  startDriving();
+  if (!driving) return;
+  race.start({ rivals, laps, skill });
+  updateButtons();
+}
+
 function exitWalk() {
   if (mode === 'map') return;
+  stopDriving(true);
+  car.hide();
   mode = 'map';
   walker.exit();
   camera.fov = 42;
@@ -230,6 +311,12 @@ canvas.addEventListener('pointerup', (e) => {
 
 // The buttons do what the keys do.
 const press = (key) => window.dispatchEvent(new KeyboardEvent('keydown', { key }));
+$('btn-drive').addEventListener('click', () => press('v'));
+$('btn-race').addEventListener('click', () => press('k'));
+// held down, like the space bar: loosens the back wheels
+for (const [type, held] of [['pointerdown', true], ['pointerup', false], ['pointercancel', false], ['pointerleave', false]]) {
+  $('btn-handbrake').addEventListener(type, () => (held ? walker.keys.add('Space') : walker.keys.delete('Space')));
+}
 $('btn-walk').addEventListener('click', () => press('f'));
 $('btn-colors').addEventListener('click', () => press('c'));
 $('btn-info').addEventListener('click', () => press('i'));
@@ -247,6 +334,7 @@ $('btn-run').addEventListener('click', () => {
 function showWalkExtras() {
   const on = mode === 'walk' && trees;
   tiles.setTrees(on);
+  walker.trees = on; // only trees that can be seen can be hit
   $('tree-legend').hidden = !on;
   $('minimap').hidden = !(mode === 'walk' && minimapOn);
 }
@@ -255,7 +343,10 @@ function updateButtons() {
   const walking = mode === 'walk';
   if (!walking) walker.running = false;
   $('btn-walk').textContent = walking ? 'map' : 'walk';
-  $('btn-run').hidden = !walking;
+  $('btn-run').hidden = !walking || driving;
+  $('btn-handbrake').hidden = !driving;
+  $('btn-drive').classList.toggle('on', driving);
+  $('btn-race').classList.toggle('on', race.active);
   $('btn-textures').hidden = !walking;
   $('btn-trees').hidden = !walking;
   $('btn-run').classList.toggle('on', walker.running);
@@ -330,6 +421,7 @@ let lastWalkCheck = 0;
 
 function updateHover(time) {
   if (overviewOn) return; // no individual buildings to point at
+  if (driving) return; // too much going past to name
   if (mode === 'walk') {
     // on foot, the building under the crosshair; checked a few times a second
     if (time - lastWalkCheck < 0.15) return;
@@ -423,7 +515,7 @@ function updateWhere(time) {
   if (time - lastWhere < 0.3) return; // a few times a second is plenty
   lastWhere = time;
   // on foot, where you stand; from above, the point you are looking at
-  const at = mode === 'walk' ? camera.position : controls.target;
+  const at = driving ? car.group.position : mode === 'walk' ? camera.position : controls.target;
   // The street underfoot. Where streets cross, all of them, joined by ×.
   const streets = mode === 'walk' ? tiles.streetsAt(at.x, at.z).slice(0, 3) : [];
   const korean = streets.map((s) => s.name).join(' × ');
@@ -504,9 +596,28 @@ applyLook();
 }
 
 window.addEventListener('keydown', (e) => {
+  if (raceMenu.isOpen) {
+    raceMenu.key(e); // everything else waits while the menu is up
+    return;
+  }
+  // the handbrake is the space bar, which would otherwise press whichever button was last clicked
+  if (driving && e.code === 'Space') e.preventDefault();
   if (e.key === 'f') {
     if (mode === 'map') enterWalk(controls.target);
     else exitWalk();
+  } else if (e.key === 'v') {
+    // drive, or get out; from the map, drop to the street first
+    if (driving) stopDriving();
+    else {
+      if (mode === 'map') enterWalk(controls.target);
+      startDriving();
+    }
+  } else if (e.key === 'k') {
+    // the race menu; or, with a race or time trial under way, call that off (you stay in the car)
+    if (race.active && race.phase !== 'finished') {
+      race.stop();
+      updateButtons();
+    } else raceMenu.open();
   } else if (e.key === 'Escape') exitWalk();
   else if (e.key === '[' || e.key === ']') {
     ascii.setFontSize(ascii.fontSize + (e.key === ']' ? 1 : -1));
@@ -520,6 +631,9 @@ window.addEventListener('keydown', (e) => {
     facades = !facades;
     if (mode === 'walk') material.uniforms.uDetail.value = facades ? 1 : 0;
     updateButtons();
+  } else if (e.key === 'n') {
+    neon = !neon;
+    material.uniforms.uRetro.value = neon ? 1 : 0;
   } else if (e.key === 'm') {
     minimapOn = !minimapOn;
     showWalkExtras();
@@ -552,7 +666,7 @@ window.addEventListener('resize', () => {
 
 // In development (or with ?debug in the address), expose the main objects
 // for poking at from the browser console.
-if (import.meta.env.DEV || location.search.includes('debug')) window.seoul = { camera, controls, tiles, walker, minimap };
+if (import.meta.env.DEV || location.search.includes('debug')) window.seoul = { camera, controls, tiles, walker, minimap, car, race };
 
 // ---------- draw ----------
 
@@ -562,7 +676,12 @@ const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = clock.getDelta();
   const time = clock.elapsedTime;
-  if (mode === 'walk') walker.update(dt);
+  if (driving) {
+    car.update(dt);
+    race.update(dt);
+    const speed = `${Math.round(car.kmh)} km/h`;
+    if ($('speed').textContent !== speed) $('speed').textContent = speed;
+  } else if (mode === 'walk') walker.update(dt);
   else {
     controls.update();
     // Ride over the terrain: the point being looked at stays on the ground,
@@ -576,6 +695,7 @@ renderer.setAnimationLoop(() => {
     if (camera.position.y < floor) camera.position.y = floor;
   }
   material.uniforms.uCellPx.value.copy(ascii.material.uniforms.uCell.value);
+  ascii.material.uniforms.uSplit.value = mode === 'walk' ? 1 : 0; // clean road edges on the street; whole characters on the map
   // Building detail comes in two steps as you approach. A building gets simple
   // windows once one character covers FAR meters of wall, and the full treatment
   // (materials, signs, varied windows) at NEAR meters. Smaller text reaches further.
@@ -601,7 +721,8 @@ renderer.setAnimationLoop(() => {
   moon.update(camera, time, !overviewOn);
   if (mode === 'walk' && minimapOn) {
     const facing = camera.getWorldDirection(minimapFacing);
-    minimap.update(camera.position.x, camera.position.z, facing.x, facing.z, time);
+    const at = driving ? car.group.position : camera.position; // the car, not the camera trailing it
+    minimap.update(at.x, at.z, facing.x, facing.z, time);
   }
   ascii.render(scene, camera, time);
 });

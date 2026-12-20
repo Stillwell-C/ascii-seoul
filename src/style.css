@@ -93,6 +93,73 @@ kbd {
   pointer-events: none;
 }
 
+#race {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px 8px;
+  background: rgba(5, 8, 12, 0.8);
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.45;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+#race-arrow {
+  width: 30px;
+  height: 30px;
+  fill: #ffb733;
+  display: block;
+  margin: 0 auto 3px;
+}
+
+#race-next {
+  color: #ffb733;
+}
+
+#race-note {
+  color: #ffd9ee;
+  font-size: 17px;
+}
+
+#race-note:empty {
+  display: none;
+}
+
+/* on phones the top corners are taken (place name, minimap): sit just below them */
+body.compact #race {
+  top: 124px;
+  font-size: 12px;
+  padding: 4px 10px 6px;
+}
+
+body.compact #race-arrow {
+  width: 24px;
+  height: 24px;
+}
+
+#speed {
+  position: fixed;
+  left: 50%;
+  bottom: 92px; /* clear of the help panel */
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  background: rgba(5, 8, 12, 0.8);
+  color: #ffd9ee;
+  font-size: 15px;
+  pointer-events: none;
+}
+
+body.touch #speed {
+  bottom: auto;
+  top: 124px;
+  left: 12px;
+  transform: none;
+  font-size: 13px;
+}
+
 #gu-labels button {
   position: fixed;
   left: 0;
@@ -303,3 +370,49 @@ body.compact .top-right {
     top: auto;
   }
 }
+
+/* the race menu: circuit, opponents, difficulty, laps, and a small map of the circuit */
+#race-menu {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 20;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 14px 16px;
+  background: rgba(5, 8, 12, 0.94);
+  border: 1px solid #2b3945;
+  font-size: 13px;
+}
+#race-menu[hidden] { display: none; }
+#race-menu .menu-title { color: #ff5fa8; letter-spacing: 0.3em; text-transform: uppercase; margin-bottom: 10px; }
+#race-menu .menu-body { display: flex; gap: 16px; flex-wrap: wrap; }
+#race-menu .menu-side { display: flex; flex-direction: column; gap: 10px; width: 300px; max-width: 100%; }
+#race-menu .menu-courses { display: flex; flex-direction: column; gap: 4px; max-height: 42vh; overflow-y: auto; padding-right: 4px; }
+#race-menu .menu-courses button { flex: none; }
+#race-menu button {
+  font: inherit;
+  color: #9fb4c4;
+  background: transparent;
+  border: 1px solid #2b3945;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+#race-menu button:hover { border-color: #56616b; }
+#race-menu button.on { color: #05080c; background: #ffd27a; border-color: #ffd27a; }
+#race-menu .menu-courses button { text-align: left; display: flex; flex-direction: column; gap: 2px; }
+#race-menu .menu-courses button span { font-size: 11px; opacity: 0.8; }
+#race-menu .menu-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+#race-menu .menu-row > span { width: 84px; color: #6f8494; }
+#race-menu .menu-row.off { opacity: 0.35; }
+#race-menu .menu-map { width: 260px; max-width: 100%; }
+#race-menu canvas { width: 260px; height: 260px; max-width: 100%; display: block; background: #0a0e13; border: 1px solid #2b3945; }
+#race-menu .menu-streets { margin-top: 6px; font-size: 11px; line-height: 1.4; color: #6f8494; }
+#race-menu .menu-foot { display: flex; align-items: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
+#race-menu .menu-foot [data-do='start'] { color: #05080c; background: #ff5fa8; border-color: #ff5fa8; }
+#race-menu .menu-hint { color: #6f8494; font-size: 11px; margin-left: auto; }
+body.compact #race-menu canvas, body.compact #race-menu .menu-map { width: 180px; }
+body.compact #race-menu canvas { height: 180px; }
+body.compact #race-menu .menu-hint { display: none; }

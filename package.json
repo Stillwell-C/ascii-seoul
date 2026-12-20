@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "harvest": "node scripts/harvest.mjs",
     "trees": "node scripts/import-trees.mjs",
-    "tiles": "node scripts/build-tiles.mjs"
+    "tiles": "node scripts/build-tiles.mjs",
+    "course": "node scripts/make-course.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

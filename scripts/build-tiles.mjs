@@ -18,7 +18,7 @@ import { TILE_SIZE, TITLE, OSM_DIR, OUT_DIR, SITES_PATH, GREEN_PATH, TUNNELS_PAT
 import { treesIn } from './lib/trees.mjs';
 import { readArgs } from './lib/args.mjs';
 import { ORIGIN, chunkGridBounds, inBounds, pointInRing, setWorkArea, tilesOfChunk } from './lib/geo.mjs';
-import { loadOsm, osmBuildings, osmBuildingHints, osmElevated, osmFile, osmHistoric, osmLandmarks, osmLayers } from './lib/osm.mjs';
+import { loadOsm, osmBuildings, osmBuildingHints, osmCarriageways, osmElevated, osmFile, osmHistoric, osmLandmarks, osmLayers } from './lib/osm.mjs';
 import { vworldBuildings } from './lib/vworld.mjs';
 import { loadTerrain, terrainTileRange, STEP, TERRAIN_DIR, ZOOM } from './lib/terrain.mjs';
 import { districts, GU_NAMES, GU_ENGLISH } from './lib/districts.mjs';
@@ -27,6 +27,7 @@ import { statueParts, statuePlace } from './lib/statue.mjs';
 import { siteAt } from './lib/sites.mjs';
 import { greenIn } from './lib/green.mjs';
 import { loadTunnels, tunnelsIn, realTunnelIds } from './lib/tunnels.mjs';
+import { loadViaducts, viaductsIn, viaductIds } from './lib/viaducts.mjs';
 import { guAt, haveBoundaries } from './lib/boundaries.mjs';
 import { overviewOfTile, assembleOverview, CELLS as OVERVIEW_CELLS } from './lib/overview.mjs';
 
@@ -67,7 +68,7 @@ const scriptsDir = new URL('.', import.meta.url);
 const rules = crypto.createHash('sha1');
 for (const dir of [scriptsDir, new URL('lib/', scriptsDir)]) {
   // (scripts that only choose what to work on don't count)
-  const skip = ['harvest.mjs', 'args.mjs', 'coverage.mjs', 'districts.mjs'];
+  const skip = ['harvest.mjs', 'args.mjs', 'coverage.mjs', 'districts.mjs', 'make-course.mjs'];
   for (const f of fs.readdirSync(dir).filter((f) => f.endsWith('.mjs') && !skip.includes(f)).sort()) rules.update(fs.readFileSync(new URL(f, dir)));
 }
 rules.update(fs.readFileSync(new URL('../src/tilecodec.js', import.meta.url))); // the tile file format
@@ -174,6 +175,55 @@ function buildChunk(cx, cy, key) {
 
   buildings = buildings.filter((b) => !REMOVED_BUILDINGS.has(b.id)); // hand corrections
 
+  // Nothing small stands in the middle of a road. The land register does record things
+  // there (bus shelters on the central bus lanes, kiosks, guard huts, stray outlines) and
+  // drawn as buildings they are blocks to drive into. A footprint goes when it lies in a
+  // roadway entirely and is small or has no recorded use, or when it is small and its
+  // middle is DEEP meters or more in from the road's edge. A house that merely pokes into a
+  // lane drawn a little off its true line stays, and so does a large building a road runs
+  // under or through. Palaces, gates and hand-modelled landmarks are never touched.
+  const CELL = 50;
+  const roadCells = new Map();
+  for (const piece of osmCarriageways(elements)) {
+    const reach = piece.half + 1;
+    for (let gx = Math.floor((Math.min(piece.ax, piece.bx) - reach) / CELL); gx <= Math.floor((Math.max(piece.ax, piece.bx) + reach) / CELL); gx++) {
+      for (let gy = Math.floor((Math.min(piece.ay, piece.by) - reach) / CELL); gy <= Math.floor((Math.max(piece.ay, piece.by) + reach) / CELL); gy++) {
+        const k = `${gx},${gy}`;
+        if (!roadCells.has(k)) roadCells.set(k, []);
+        roadCells.get(k).push(piece);
+      }
+    }
+  }
+  // is the point in a roadway, at least `inset` meters in from its edge?
+  const inRoadway = (x, y, inset) => {
+    for (const p of roadCells.get(`${Math.floor(x / CELL)},${Math.floor(y / CELL)}`) || []) {
+      const dx = p.bx - p.ax;
+      const dy = p.by - p.ay;
+      const t = Math.min(1, Math.max(0, ((x - p.ax) * dx + (y - p.ay) * dy) / (dx * dx + dy * dy || 1)));
+      if (Math.hypot(x - (p.ax + dx * t), y - (p.ay + dy * t)) < p.half - inset) return true;
+    }
+    return false;
+  };
+  const SMALL = 120; // square meters
+  const DEEP = 3;
+  const before = buildings.length;
+  buildings = buildings.filter((b) => {
+    if (b.site || b._modelled || /^historic/.test(b.use || '') || !inRoadway(b._c[0], b._c[1], 1)) return true;
+    const ring = b.rings[0];
+    let area = 0;
+    let within = true;
+    for (let k = 0; k < ring.length; k += 2) {
+      const m = (k + 2) % ring.length;
+      area += ring[k] * ring[m + 1] - ring[m] * ring[k + 1];
+      if (!inRoadway(ring[k], ring[k + 1], -1)) within = false;
+    }
+    area = Math.abs(area / 2);
+    const gone = (within && (area < SMALL || !b.use)) || (area < SMALL && inRoadway(b._c[0], b._c[1], DEEP));
+    if (gone && process.env.SHOW_REMOVED) console.log(`    in road: ${Math.round(area)} m², ${b.h} m, ${b.use || '-'}, ${b.name || '-'}, ${within ? 'within' : 'straddles'}, at ${b._c.map(Math.round)}`);
+    return !gone;
+  });
+  inRoads += before - buildings.length;
+
   // hand-placed statues, replacing any stray footprint under their plinth
   STATUES.forEach((statue, n) => {
     const parts = statueParts(statue, 9000000000 + n * 100);
@@ -232,7 +282,7 @@ function buildChunk(cx, cy, key) {
         for (let k = 0; k < outer.length; k += 2) g = Math.min(g, groundAt(outer[k], outer[k + 1]));
         return { ...building, g: r1(g) };
       });
-    const layers = osmLayers(elements, tile.bounds, elevated, realTunnelIds());
+    const layers = osmLayers(elements, tile.bounds, elevated, realTunnelIds(), viaductIds());
     layers.green.unshift(...greenIn(tile.bounds)); // the forested mountains, under the smaller parks
 
     // Ground heights on a square grid, south-west corner first, row by row going north.
@@ -246,7 +296,7 @@ function buildChunk(cx, cy, key) {
     const lean = mine.map(({ id, basements, ...building }) => building);
     fs.writeFileSync(
       new URL(`${tile.key}.bin`, tilesDir),
-      encodeTile({ key: tile.key, bounds: tile.bounds, gu, terrain: { n, step: STEP, h }, buildings: lean, ...layers, tunnels: tunnelsIn(tile.bounds), trees: treesIn(tile.bounds) }),
+      encodeTile({ key: tile.key, bounds: tile.bounds, gu, terrain: { n, step: STEP, h }, buildings: lean, ...layers, tunnels: tunnelsIn(tile.bounds), viaducts: viaductsIn(tile.bounds), trees: treesIn(tile.bounds) }),
     );
     tiles.push({ key: tile.key, bounds: tile.bounds, buildings: mine.length, heights });
     // this tile's part of the zoomed-out city map
@@ -259,7 +309,9 @@ function buildChunk(cx, cy, key) {
 
 // Tunnels are worked out once for the whole city before any chunk is built.
 console.log(`Tunnels: ${loadTunnels().length} pieces of real tunnel`);
+console.log(`Viaducts: ${loadViaducts().length} pieces of raised road`);
 
+let inRoads = 0; // structures left out for standing in a roadway
 let built = 0;
 let skipped = 0;
 for (const key of wanted) {
@@ -334,5 +386,6 @@ fs.writeFileSync(
 const pct = (v) => `${Math.round((v / total) * 100)}%`;
 const size = tiles.reduce((sum, t) => sum + fs.statSync(new URL(`${t.key}.bin`, tilesDir)).size, 0);
 console.log(`Built ${built} chunk(s), ${skipped} already up to date.`);
+if (built) console.log(`  ${inRoads.toLocaleString()} structures standing in roadways left out`);
 console.log(`Map: ${tiles.length} tiles, ${total.toLocaleString()} buildings, ${(size / 1048576).toFixed(1)} MB`);
 console.log(`  real height ${pct(heights.height)}, from floors ${pct(heights.levels)}, estimated ${pct(heights.estimate)}`);

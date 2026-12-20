@@ -10,13 +10,16 @@ const SMALL_SIZE = 104;
 const SMALL_RADIUS = 120;
 const INTERVAL = 0.12; // seconds between redraws
 
-const COLORS = { ground: '#0a0e13', water: '#1f5f9c', green: '#17472a', minor: '#56616b', major: '#c4c9c2', you: '#ffd27a' };
+const COLORS = { ground: '#0a0e13', water: '#1f5f9c', green: '#17472a', minor: '#56616b', major: '#c4c9c2', you: '#ffd27a', course: '#ff5fa8', target: '#ffb733', other: '#ff5a4a' };
 
 export class Minimap {
   constructor(canvas, tiles, small = false) {
     this.canvas = canvas;
     this.tiles = tiles;
     this.last = -1;
+    this.course = null; // a race circuit to draw: { line: [x, y, ...] } (see race.js)
+    this.target = null; // the next checkpoint: { x, y }
+    this.others = null; // other cars in a race: [{ x, y }]
     const SIZE = small ? SMALL_SIZE : FULL_SIZE;
     this.radius = small ? SMALL_RADIUS : RADIUS;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -77,6 +80,36 @@ export class Minimap {
       ctx.stroke();
     });
     ctx.globalAlpha = 1;
+
+    // the race circuit, and a dot on the next checkpoint
+    if (this.course) {
+      ctx.strokeStyle = COLORS.course;
+      ctx.lineWidth = Math.max(2, size * 0.02);
+      ctx.globalAlpha = 0.9;
+      path(this.course.line);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      if (this.target) {
+        // kept on the map's edge when it is further off than the map shows
+        const [dx, dy] = [this.target.x - x, this.target.y - y];
+        const far = Math.max(1, Math.hypot(dx, dy) / (RADIUS * 0.92));
+        ctx.beginPath();
+        ctx.arc(px(x + dx / far), py(y + dy / far), size * 0.035, 0, Math.PI * 2);
+        ctx.fillStyle = COLORS.target;
+        ctx.fill();
+        ctx.strokeStyle = COLORS.ground;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+
+    // the other cars in a race
+    for (const other of this.others || []) {
+      ctx.beginPath();
+      ctx.arc(px(other.x), py(other.y), size * 0.028, 0, Math.PI * 2);
+      ctx.fillStyle = COLORS.other;
+      ctx.fill();
+    }
 
     // you: an arrow pointing the way you face
     const turn = Math.atan2(dirX, -dirZ); // 0 = north, clockwise

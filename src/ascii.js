@@ -85,6 +85,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
         uSun: shared.uniforms.uSun,
         uDetail: shared.uniforms.uDetail,
         uSimple: shared.uniforms.uSimple,
+        uRetro: shared.uniforms.uRetro,
         uDetailRange: shared.uniforms.uDetailRange,
         uDetailFar: shared.uniforms.uDetailFar,
         uCellPx: shared.uniforms.uCellPx,
@@ -93,6 +94,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
         uHover: { value: -1 },
         uDetail: { value: 0 }, // 1 = draw windows and wall textures (walk mode)
         uSimple: { value: 0 }, // 1 = plain walls and plain windows only (small screens)
+        uRetro: { value: 0 }, // 1 = the neon look: flat walls, signs as lettering, few window colors
         uDetailRange: { value: 150 }, // meters: buildings nearer than this get the full treatment
         uDetailFar: { value: 450 }, // meters: out to here they get a simpler version
         uCellPx: { value: new THREE.Vector2(4, 7) }, // size of one character on screen, in pixels
@@ -102,7 +104,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
   if (landTexture) uniforms.tLand = { value: landTexture };
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
-    defines: landTexture ? { TERRAIN: '' } : {},
+    defines: landTexture ? { TERRAIN: '', LAND_SIZE: landTexture.image.width.toFixed(1) } : {},
     uniforms,
     vertexShader: /* glsl */ `
       attribute float aKind;
@@ -167,6 +169,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
       uniform vec2 uCellPx;
       uniform float uDetail;
       uniform float uSimple;
+      uniform float uRetro;
       #define uDetailOff (uDetail < 0.5)
       layout(location = 1) out highp vec4 outTint; // the second image: building color
       #ifdef TERRAIN
@@ -218,6 +221,10 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
         // and the extra colors blur into mud. There, walls are one flat color and windows
         // are plain, so the two stand clearly apart.
         bool simple = uSimple > 0.5;
+        // The neon look: less of a real street, more of a 1980s screen. Walls are flat with a
+        // line at each floor, shop signs are rows of characters, and windows come in a
+        // handful of colors against plain dark glass.
+        bool retro = uRetro > 0.5 && !simple;
         bool full = vDetail > 1.5 && !simple;
 
         // size of one floor and one window bay, in meters
@@ -273,8 +280,12 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
         float tex = 0.86 + 0.28 * cloud(vec2(u, v) / 3.5 + seed);
         tex *= 0.92 + 0.16 * cloud(vec2(u / 0.9 + seed, v / 10.0));
         if (simple && !traditional) tex = 1.0;
+        if (retro && !traditional) {
+          // flat, with a ruled line at every floor where that can be made out
+          tex = dv < 0.6 && fract(v / floorH) < 0.07 ? 0.62 : 1.0;
+        }
 
-        if (!full || traditional) {
+        if (!full || traditional || retro) {
           // middle tier, and timber halls: no brick or tile, just the broad patches above
         } else if (material == 0.0) {
           // brick: courses with staggered joints, each brick its own shade
@@ -337,7 +348,7 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
         bool ground = v < storey && groupUp < 1.5;
         bool parapet = vShade < 0.999 && v > total - 0.9; // solid strip under the roof line
         // a second color for trim: the building's own color shifted round
-        vec3 accent = simple ? tint : mix(tint, tint.brg, 0.45);
+        vec3 accent = simple || retro ? tint : mix(tint, tint.brg, 0.45);
 
         if (traditional) {
           // timber hall: red posts at each bay, slatted doors, a painted band under the eaves
@@ -387,8 +398,42 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
           if (ground && seeUp) {
             // storefront: big panes, mostly lit, under a signboard in its own loud color
             float fg = v / storey;
-            glass = (wide || (fu > 0.06 && fu < 0.94)) && fg > 0.12 && fg < 0.7;
-            litChance = 0.7;
+            glass = (wide || (fu > 0.06 && fu < 0.94)) && fg > 0.12 && fg < (retro ? 0.63 : 0.7);
+            litChance = retro ? 0.4 : 0.7;
+            if (fg >= 0.67 && retro) {
+              // The sign: a dark board with a shop name on it in a few big letters, each
+              // letter many characters across. The name is nonsense: every letter is a random
+              // pick of the strokes of a boxy figure 8 (top, middle, bottom, and two halves
+              // down each side), which comes out looking like ㄷ, ㅂ, E, H and their cousins.
+              // Mostly in a pale version of the building's color; now and then in neon.
+              float neon = hash(vec2(col, seed + 5.0));
+              tint = mix(vTint, vec3(1.0), 0.5);
+              if (neon < 0.14) tint = vec3(0.25, 0.95, 1.0);
+              else if (neon < 0.26) tint = vec3(1.0, 0.3, 0.78);
+              else if (neon < 0.34) tint = vec3(1.0, 0.8, 0.3);
+              float letterH = 0.21 * storey; // about 0.75 m, on a board a little over a meter high
+              float letterW = 0.8 * letterH;
+              float pitch = 1.4 * letterW;
+              // two to four letters, fewer where the shopfront is narrow, centered on the board
+              float count = min(2.0 + floor(3.0 * hash(vec2(col, seed + 9.0))), floor(0.86 * bay / pitch));
+              float along = (fu * bay - 0.5 * (bay - count * pitch + pitch - letterW)) / pitch;
+              float which = floor(along);
+              vec2 g = vec2(fract(along) * 1.4, (v - 0.835 * storey) / letterH + 0.5); // 0..1 across and up the letter
+              bool stroke = false;
+              if (which >= 0.0 && which < count && g.x < 1.0 && g.y > 0.0 && g.y < 1.0) {
+                // a stroke is never thinner than one character, or it would fall between them
+                vec2 thick = max(vec2(0.24, 0.2), vec2(du / letterW, dv / letterH));
+                float id = which * 7.0 + col * 31.0 + seed;
+                if (g.y > 1.0 - thick.y) stroke = hash(vec2(id, 1.0)) < 0.62;
+                if (g.y < thick.y) stroke = stroke || hash(vec2(id, 2.0)) < 0.62;
+                if (abs(g.y - 0.5) < 0.5 * thick.y) stroke = stroke || hash(vec2(id, 3.0)) < 0.62;
+                if (g.x < thick.x) stroke = stroke || hash(vec2(id, g.y > 0.5 ? 4.0 : 5.0)) < 0.62;
+                if (g.x > 1.0 - thick.x) stroke = stroke || hash(vec2(id, g.y > 0.5 ? 6.0 : 7.0)) < 0.62;
+              }
+              kind = ${KIND.ROOF}.0; // the plainest set of characters
+              bright = stroke ? 0.95 : 0.06;
+              return;
+            }
             if (fg >= 0.74) {
               float sign = hash(vec2(col, seed));
               tint = 0.55 + 0.45 * cos(6.2832 * (sign + vec3(0.0, 0.33, 0.67)));
@@ -428,12 +473,38 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
           if (w2 > 0.95) tint = vec3(0.45, 0.62, 1.0);
           bright = 0.6 + 0.38 * w1;
           if (simple) { tint = vec3(1.0, 0.86, 0.6); bright = 0.85; } // every lit window the same warm light
-        } else if (!full) {
+          if (retro) {
+            // One kind of light, yellow to white. Every building has both; big ones (fluorescent
+            // tubes) lean a little to the white, small ones (lamps) a little to the yellow, and
+            // each building has a leaning of its own besides.
+            float tubes = smoothstep(9.0, 36.0, total);
+            float white = clamp(0.65 * w1 + 0.28 * tubes + 0.3 * (r4 - 0.3), 0.0, 1.0);
+            tint = mix(vec3(1.0, 0.76, 0.42), vec3(1.0, 0.96, 0.87), white);
+            // dimmer than a bare lamp, some rooms dimmer than others, white light no brighter than yellow
+            bright = 0.56 + 0.22 * w2 - 0.06 * white;
+            if (full) {
+              // not a flat slab of light: brighter toward the top, with a pale slanting sheen across the glass
+              bright += 0.1 * (fv - 0.5);
+              if (fract(fu * 0.9 + fv * 0.5 + w2) > 0.82) bright += 0.12;
+            }
+          }
+        } else if (!full || retro) {
           // middle tier: every unlit window is the same plain dark glass
           tint = mix(vec3(0.2, 0.34, 0.5), tint, 0.22);
           bright = 0.2;
           // on a small screen: pale blue and bright enough to read as glass, not as a hole
           if (simple) { tint = vec3(0.42, 0.58, 0.8); bright = 0.5; }
+          if (retro) {
+            // Dark glass with the sky in it: brighter toward the top of each pane, and up close
+            // differing a little pane to pane, most with a slanting glint.
+            tint = vec3(0.14, 0.22, 0.38);
+            bright = 0.11 + 0.14 * fv;
+            if (full) {
+              tint = mix(tint, vec3(0.24, 0.44, 0.52), 0.5 * w1);
+              bright += 0.12 * w1;
+              if (w2 < 0.7 && fract(fu * 0.9 + fv * 0.5 + w2) > 0.86) bright += 0.18;
+            }
+          }
         } else if (w2 < 0.18) {
           // curtains drawn: pale, picking up the building's color
           tint = mix(vec3(0.78, 0.75, 0.68), tint, 0.3);
@@ -459,7 +530,30 @@ export function makeSceneMaterial(shared = null, landTexture = null) {
 
         #ifdef TERRAIN
           // the ground: what it is comes from the tile's land picture
-          vec4 land = texture2D(tLand, vUv);
+          // The picture has about one pixel per meter, and each pixel is one kind of ground,
+          // so read as it stands a road's edge is a staircase of meter-wide steps. Instead the
+          // four pixels around this spot each pull with the weight ordinary smoothing would
+          // give them, and the kind with the most pull wins: edges come out as slanting lines.
+          vec2 spot = vUv * LAND_SIZE - 0.5;
+          vec2 part = fract(spot);
+          vec2 corner = (floor(spot) + 0.5) / LAND_SIZE;
+          vec4 landA = texture2D(tLand, corner);
+          vec4 landB = texture2D(tLand, corner + vec2(1.0, 0.0) / LAND_SIZE);
+          vec4 landC = texture2D(tLand, corner + vec2(0.0, 1.0) / LAND_SIZE);
+          vec4 landD = texture2D(tLand, corner + vec2(1.0, 1.0) / LAND_SIZE);
+          vec4 pull = vec4((1.0 - part.x) * (1.0 - part.y), part.x * (1.0 - part.y), (1.0 - part.x) * part.y, part.x * part.y);
+          vec4 kinds = floor(vec4(landA.r, landB.r, landC.r, landD.r) * 16.0 + 0.5);
+          vec4 votes = vec4(
+            dot(pull, vec4(equal(kinds, vec4(kinds.x)))),
+            dot(pull, vec4(equal(kinds, vec4(kinds.y)))),
+            dot(pull, vec4(equal(kinds, vec4(kinds.z)))),
+            dot(pull, vec4(equal(kinds, vec4(kinds.w)))));
+          vec4 land = landA;
+          float most = votes.x;
+          if (votes.y > most) { land = landB; most = votes.y; }
+          if (votes.z > most) { land = landC; most = votes.z; }
+          if (votes.w > most) { land = landD; most = votes.w; }
+          land.b = texture2D(tLand, vUv).b; // the cuts over tunnel mouths stay exactly where they were made
           if (land.b > 0.5) discard; // the ground is cut away here, over a tunnel mouth
           kind = floor(land.r * 16.0 + 0.5);
           // water is not painted on the ground: the ground is left open there, and the water
@@ -570,6 +664,7 @@ export class AsciiPass {
         uTime: { value: 0 },
         uPalette: { value: 0 },
         uRaw: { value: 0 },
+        uSplit: { value: 0 }, // 1 = at street level: road edges cut through characters (see below)
         uFill: { value: 0 }, // how much of the color to paint behind each character
       },
       vertexShader: /* glsl */ `
@@ -586,6 +681,7 @@ export class AsciiPass {
         uniform float uTime;
         uniform int uPalette;
         uniform int uRaw;
+        uniform int uSplit;
         uniform float uFill;
 
         float hash(vec2 p) {
@@ -613,6 +709,26 @@ export class AsciiPass {
 
           float bright = data.r;
           float kind = floor(data.g * 16.0 + 0.5);
+
+          // Where a road's edge (or a park's) crosses a character, the character is not given
+          // whole to one side, which would turn the edge into a staircase of character-sized
+          // steps. Each pixel of it goes to the side it lies on, so the edge is a clean line.
+          vec4 here = texture2D(tData, gl_FragCoord.xy / uRes);
+          float kindHere = floor(here.g * 16.0 + 0.5);
+          bool flatBoth = (kind == ${KIND.GROUND}.0 || kind == ${KIND.ROAD}.0 || kind == ${KIND.GREEN}.0)
+            && (kindHere == ${KIND.GROUND}.0 || kindHere == ${KIND.ROAD}.0 || kindHere == ${KIND.GREEN}.0);
+          if (uSplit == 1 && flatBoth && kindHere != kind) {
+            // Only where both sides are broad, though: the next character over on this pixel's
+            // side must be what this pixel is, and one on the far side what this character is.
+            // From high up, where streets are thinner than a character, characters stay whole;
+            // slicing them there leaves a litter of fragments.
+            vec2 side = sign(inCell - 0.5) * uCell / uRes;
+            float nearX = floor(texture2D(tData, center + vec2(side.x, 0.0)).g * 16.0 + 0.5);
+            float nearY = floor(texture2D(tData, center + vec2(0.0, side.y)).g * 16.0 + 0.5);
+            float farX = floor(texture2D(tData, center - vec2(side.x, 0.0)).g * 16.0 + 0.5);
+            float farY = floor(texture2D(tData, center - vec2(0.0, side.y)).g * 16.0 + 0.5);
+            if ((nearX == kindHere || nearY == kindHere) && (farX == kind || farY == kind)) { data = here; bright = here.r; kind = kindHere; }
+          }
 
           if (uRaw == 1) {
             gl_FragColor = vec4(vec3(texture2D(tData, gl_FragCoord.xy / uRes).r), 1.0);

@@ -403,6 +403,79 @@ function addDeck(b, deck) {
   }
 }
 
+const SLAB = 1.2; // thickness of a viaduct's deck
+const PARAPET = 1.0; // height of its side walls
+const HIGHWAY_WALL = 1.7; // and of a highway's
+const PIER_SPACING = 36;
+const PIER_SIZE = 1.8;
+
+// A raised road: a slab that follows a height at each point, with a wall along each side
+// wherever it is off the ground, standing on piers. The top is road, like the roads
+// painted on the ground; the rest is concrete.
+function addViaduct(b, viaduct, data) {
+  const hw = viaduct.w / 2;
+  const n = viaduct.z.length;
+  const wall = viaduct.wall ? HIGHWAY_WALL : PARAPET;
+  const face = (corners, nx, ny, nz, kind = KIND.DECK, shade = 0) => {
+    for (const q of [0, 1, 2, 0, 2, 3]) b.vert(...corners[q], nx, ny, nz, kind, -1, shade);
+  };
+  const at = (x, y, z) => [x, z, -y]; // world space: (x, height, -north)
+  // the direction of the road at each point (averaged over the two pieces that meet
+  // there, so the edges of the deck join up round bends)
+  const side = [];
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 1);
+    const c = Math.min(n - 1, i + 1);
+    const dx = viaduct.pts[c * 2] - viaduct.pts[a * 2];
+    const dy = viaduct.pts[c * 2 + 1] - viaduct.pts[a * 2 + 1];
+    const len = Math.hypot(dx, dy) || 1;
+    side.push([(-dy / len) * hw, (dx / len) * hw]); // to the left edge
+  }
+  let sincePier = PIER_SPACING / 2;
+  for (let i = 0; i < n - 1; i++) {
+    const [ax, ay, bx, by] = [viaduct.pts[i * 2], viaduct.pts[i * 2 + 1], viaduct.pts[i * 2 + 2], viaduct.pts[i * 2 + 3]];
+    const [az, bz] = [viaduct.z[i], viaduct.z[i + 1]];
+    const [ar, br] = [viaduct.r[i], viaduct.r[i + 1]];
+    const len = Math.hypot(bx - ax, by - ay);
+    if (len < 0.01) continue;
+    const [ux, uy] = [(bx - ax) / len, (by - ay) / len];
+    const aL = [ax + side[i][0], ay + side[i][1]];
+    const aR = [ax - side[i][0], ay - side[i][1]];
+    const bL = [bx + side[i + 1][0], by + side[i + 1][1]];
+    const bR = [bx - side[i + 1][0], by - side[i + 1][1]];
+    // the slab is as thick as there is room for between the road and the ground
+    const [au, bu] = [az - Math.min(SLAB, ar), bz - Math.min(SLAB, br)];
+
+    face([at(...aL, az), at(...aR, az), at(...bR, bz), at(...bL, bz)], 0, 1, 0, KIND.ROAD, viaduct.s);
+    if (Math.max(ar, br) > SLAB) face([at(...aL, au), at(...aR, au), at(...bR, bu), at(...bL, bu)], 0, -1, 0);
+    // each side: the edge of the slab, with the wall standing on it where the drop is worth a wall
+    // (no wall on a side where another deck carries on at the same level: viaduct.e)
+    for (const [p, q, nx, ny, bit] of [[aL, bL, -uy, ux, 1], [aR, bR, uy, -ux, 2]]) {
+      const walled = viaduct.e ? viaduct.e[i] & viaduct.e[i + 1] & bit : bit;
+      const [pw, qw] = [walled && ar > 0.5 ? wall : 0, walled && br > 0.5 ? wall : 0];
+      face([at(...p, au), at(...q, bu), at(...q, bz + qw), at(...p, az + pw)], nx, 0, -ny);
+    }
+
+    sincePier += len;
+    const inTile = bx >= data.bounds.minX && bx < data.bounds.maxX && by >= data.bounds.minY && by < data.bounds.maxY;
+    if (sincePier >= PIER_SPACING && br > 3.5 && inTile) {
+      sincePier = 0;
+      const half = PIER_SIZE / 2;
+      // one pier under a narrow deck, two under a wide one
+      for (const across of viaduct.w > 13 ? [-0.3, 0.3] : [0]) {
+        const [cx, cy] = [bx + side[i + 1][0] * 2 * across, by + side[i + 1][1] * 2 * across];
+        const foot = groundAt(data, cx, cy) - 0.5;
+        const corners = [[cx - half, cy - half], [cx + half, cy - half], [cx + half, cy + half], [cx - half, cy + half]];
+        const normals = [[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]];
+        for (let k = 0; k < 4; k++) {
+          const [c, d] = [corners[k], corners[(k + 1) % 4]];
+          face([at(...c, foot), at(...d, foot), at(...d, bu), at(...c, bu)], ...normals[k]);
+        }
+      }
+    }
+  }
+}
+
 // A road tunnel: a long box under the hill, with a road surface, two walls and a ceiling.
 // The shade value carries the distance along the tunnel, which the shader uses to space the lights.
 function addTunnel(b, tunnel) {
@@ -681,13 +754,14 @@ export function prepareTile(data, firstId) {
   for (const ring of data.plazas) addPolygon(flat, ring, KIND.ROAD, 0.45);
   // tunnels first, dashed and faint, so surface roads cross over them
   for (const road of data.roads) if (road.tunnel) addDashes(flat, road.pts, road.w, KIND.ROAD, 0.38);
-  for (const road of data.roads) if (!road.bridge && !road.tunnel) addRibbon(flat, road.pts, road.w, KIND.ROAD, road.s);
+  // (roads up in the air, marked `up`, are not painted on the ground: see addViaduct)
+  for (const road of data.roads) if (!road.bridge && !road.tunnel && !road.up) addRibbon(flat, road.pts, road.w, KIND.ROAD, road.s);
   for (const ring of data.waterPolys) addPolygon(flat, ring, KIND.WATER, 0);
   for (const line of data.waterLines) addRibbon(flat, line.pts, line.w, KIND.WATER, 0);
   // islands are land again (the water outline above covered them), shown as green
   for (const ring of data.islands || []) addPolygon(flat, ring, KIND.GREEN, 0);
   // bridges go on after the water, so roads connect across streams
-  for (const road of data.roads) if (road.bridge) addRibbon(flat, road.pts, road.w, KIND.ROAD, road.s);
+  for (const road of data.roads) if (road.bridge && !road.up) addRibbon(flat, road.pts, road.w, KIND.ROAD, road.s);
   // while raised walkways are switched off, footbridges and their stairs are drawn flat instead of not at all
   if (!SHOW_WALKWAYS) for (const deck of data.decks || []) addRibbon(flat, deck.pts, deck.w, KIND.ROAD, 0.25);
 
@@ -711,6 +785,7 @@ export function prepareTile(data, firstId) {
   firstTriangle[data.buildings.length] = solid.triangles;
   if (SHOW_WALKWAYS) for (const deck of data.decks || []) addDeck(solid, deck);
   for (const tunnel of data.tunnels || []) addTunnel(solid, tunnel);
+  for (const viaduct of data.viaducts || []) addViaduct(solid, viaduct, data);
   addWater(solid, data);
 
   // Street trees, as a mesh of their own so they can be shown only when walking.

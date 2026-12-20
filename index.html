@@ -30,15 +30,30 @@
     <!-- district names over the zoomed-out map; click one to go there -->
     <div id="gu-labels" hidden></div>
 
+    <!-- choosing a race: circuit, opponents, difficulty, laps (see racemenu.js) -->
+    <div id="race-menu" hidden></div>
+
     <div class="hud bottom-left" id="help"></div>
     <div id="crosshair" hidden>+</div>
+    <!-- in a race or time trial: which way to the next checkpoint, and the clock -->
+    <div id="race" hidden>
+      <svg id="race-arrow" viewBox="0 0 24 24"><path d="M12 1 L21 22 L12 16.5 L3 22 Z" /></svg>
+      <div id="race-next"></div>
+      <div id="race-time"></div>
+      <div id="race-note"></div>
+    </div>
+    <!-- when driving: how fast -->
+    <div id="speed" hidden></div>
     <!-- on foot: a small map of the streets around you -->
     <canvas id="minimap" hidden></canvas>
 
     <!-- on-screen controls, shown on touch screens only -->
     <div id="buttons">
       <button id="btn-walk">walk</button>
+      <button id="btn-drive">drive</button>
+      <button id="btn-race">race</button>
       <button id="btn-run" hidden>run</button>
+      <button id="btn-handbrake" hidden>slide</button>
       <button id="btn-textures" hidden>textures</button>
       <button id="btn-trees" hidden>trees</button>
       <button id="btn-colors">colors</button>

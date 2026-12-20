@@ -310,6 +310,8 @@ export function osmBuildingHints(elements) {
 const ROADS = {
   motorway: [22, 0.95],
   trunk: [22, 0.95],
+  motorway_link: [9, 0.85], // the slip roads on and off the highways
+  trunk_link: [9, 0.85],
   primary: [20, 0.95],
   primary_link: [10, 0.85],
   secondary: [14, 0.85],
@@ -331,6 +333,10 @@ const ROADS = {
 export const isRoadTunnel = (tags) =>
   tags.tunnel && tags.tunnel !== 'no' && ROADS[tags.highway] && ROADS[tags.highway][1] >= 0.55;
 
+// A road for cars. withLanes: also the service lanes (car parks, driveways).
+export const isVehicleRoad = (tags, withLanes = false) => !!ROADS[tags.highway] && (ROADS[tags.highway][1] >= 0.55 || (withLanes && tags.highway === 'service'));
+export const roadShade = (tags) => ROADS[tags.highway][1];
+
 const isDrawnRoad = (el) => {
   const tags = el.tags || {};
   if (el.type !== 'way' || !ROADS[tags.highway] || !el.geometry) return false;
@@ -344,6 +350,25 @@ export function roadWidth(tags) {
   return lanes > 0 ? Math.max(base, lanes * 3.2) : base;
 }
 
+// The roadways cars drive on at ground level, as straight pieces with a half width, for
+// finding what stands in them. Left out: footpaths and service lanes (often drawn through
+// buildings and car parks), bridges and raised roads (things do stand under those),
+// tunnels, and squares.
+export function osmCarriageways(elements) {
+  const pieces = [];
+  for (const el of elements) {
+    const tags = el.tags || {};
+    const spec = ROADS[tags.highway];
+    if (el.type !== 'way' || !spec || !el.geometry || spec[1] < 0.55) continue;
+    if (tags.area === 'yes' || tags.covered === 'yes' || parseFloat(tags.layer) > 0) continue;
+    if ((tags.bridge && tags.bridge !== 'no') || (tags.tunnel && tags.tunnel !== 'no')) continue;
+    const half = roadWidth(tags) / 2;
+    const line = lineOf(el.geometry);
+    for (let i = 0; i + 1 < line.length; i++) pieces.push({ ax: line[i][0], ay: line[i][1], bx: line[i + 1][0], by: line[i + 1][1], half });
+  }
+  return pieces;
+}
+
 // Raised walkways and their stairs, worked out once for the whole map
 // because a deck's height depends on everything it connects to.
 export function osmElevated(elements) {
@@ -353,7 +378,8 @@ export function osmElevated(elements) {
 // Roads, plazas, water, parks and raised walkways for one tile.
 // elevated: the result of osmElevated.
 // hidden: ids of ways not to draw at all (real tunnels, which the app builds in 3D instead).
-export function osmLayers(elements, bounds, elevated, hidden = new Set()) {
+// raised: ids of ways that are viaducts, also built in 3D; they stay in the list, marked `up`.
+export function osmLayers(elements, bounds, elevated, hidden = new Set(), raised = new Set()) {
   const { used } = elevated;
   // A walkway belongs to the tile it starts in, and is kept whole.
   const decks = elevated.decks.filter((d) => inBounds([d.pts[0], d.pts[1]], bounds));
@@ -384,6 +410,7 @@ export function osmLayers(elements, bounds, elevated, hidden = new Set()) {
       for (const line of clipLine(lineOf(el.geometry), padded)) {
         const road = { w: r1(width), s: spec[1], pts: flat(line) };
         if (bridge) road.bridge = 1; // drawn over water instead of under it
+        if (raised.has(el.id)) road.up = 1; // up in the air: not painted on the ground
         if (isRoadTunnel(tags)) road.tunnel = 1; // drawn dashed, so the road visibly continues
         // the street's name, shown when you walk along it
         if (tags.name) road.name = tags.name;
